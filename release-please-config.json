@@ -6,7 +6,9 @@
   "initial-version": "0.1.0",
   "bump-minor-pre-major": true,
   "packages": {
-    "packages/dereference": {},
+    "packages/dereference": {
+      "exclude-paths": ["packages/dereference/src/__tests__"]
+    },
     "packages/docker": {},
     "packages/local": {}
   }
