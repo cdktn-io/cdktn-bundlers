@@ -140,10 +140,21 @@ export class DereferenceBundler implements IAssetBundler {
   }
 }
 
+/** An internal link recreated as a link in the output. */
+interface KeptLink {
+  readonly destPath: string;
+  readonly relPath: string;
+  readonly linkText: string;
+  /** `/`-separated path of the real target relative to the source root. */
+  readonly target: string;
+}
+
 /**
  * One copy of a source tree into an output directory.
  */
 class TreeCopier {
+  private readonly keptLinks: KeptLink[] = [];
+
   constructor(
     private readonly root: string,
     private readonly outputRoot: string,
@@ -155,6 +166,27 @@ class TreeCopier {
     this.copyDirectory(this.root, this.outputRoot, "", [
       { real: this.root, label: "." },
     ]);
+    this.checkKeptLinks();
+  }
+
+  /**
+   * Fail on a kept link whose target did not make it into the output.
+   * `existsSync` follows the link, so chains and skipped files are covered.
+   */
+  private checkKeptLinks(): void {
+    for (const link of this.keptLinks) {
+      if (fs.existsSync(link.destPath)) {
+        continue;
+      }
+      throw new Error(
+        `DereferenceBundler: the symlink "${link.relPath}" -> ` +
+          `"${link.linkText}" stays a link, but its target "${link.target}" ` +
+          `is not in the output (excluded by ignoreStrategy, or not a file, ` +
+          `directory or link). Exclude "${link.relPath}" as well, stop ` +
+          `excluding the target, or use SymlinkFollow.ALWAYS to copy the ` +
+          `target's content into the link's place.`,
+      );
+    }
   }
 
   /**
@@ -225,14 +257,15 @@ class TreeCopier {
     const targetStat = fs.statSync(real);
 
     if (this.follow === SymlinkFollow.EXTERNAL && internal) {
-      this.createLink(
-        this.internalLinkText(linkPath, linkText, relPath, real),
-        real,
+      const text = this.internalLinkText(linkPath, linkText, relPath, real);
+      this.createLink(text, real, destPath, relPath, targetStat.isDirectory());
+      preserveLinkMode(destPath, linkStat);
+      this.keptLinks.push({
         destPath,
         relPath,
-        targetStat.isDirectory(),
-      );
-      preserveLinkMode(destPath, linkStat);
+        linkText: text,
+        target: toSlash(path.relative(this.root, real)),
+      });
       return;
     }
 
@@ -368,6 +401,10 @@ function resolveOrThrow(
     }
     throw e;
   }
+}
+
+function toSlash(p: string): string {
+  return p.split(path.sep).join("/");
 }
 
 function safeRealpath(p: string): string | undefined {
