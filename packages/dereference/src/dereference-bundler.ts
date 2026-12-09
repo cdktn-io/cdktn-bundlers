@@ -53,6 +53,12 @@ export interface DereferenceBundlerProps {
    * skipped before it is resolved, so excluding a dangling link avoids the
    * dangling-link error.
    *
+   * A link is first queried as a link (`isDirectory: false`, as core's
+   * `lstat`-based walkers do). When it is about to be dereferenced into a
+   * directory it is queried again with `isDirectory: true`, so a
+   * directory-only pattern such as `node_modules/` matches a linked
+   * `node_modules`. A link kept as a link is never re-queried.
+   *
    * The asset's own `exclude` / `ignoreStrategy` is applied by core to the
    * source before the bundler runs, but never reaches content behind an
    * external link; this option is how to filter that content.
@@ -189,6 +195,14 @@ class TreeCopier {
     }
   }
 
+  private excludes(relativePath: string, isDirectory: boolean): boolean {
+    return this.ignore?.ignores({ relativePath, isDirectory }) ?? false;
+  }
+
+  private get descendsExcluded(): boolean {
+    return this.ignore?.pruneExcludedDirectories === false;
+  }
+
   /**
    * Copy the children of `srcDir` into `destDir`.
    *
@@ -211,18 +225,10 @@ class TreeCopier {
       const relPath = relDir ? `${relDir}/${name}` : name;
       const stat = fs.lstatSync(srcPath);
 
-      const excluded =
-        this.ignore?.ignores({
-          relativePath: relPath,
-          isDirectory: stat.isDirectory(),
-        }) ?? false;
-      if (excluded) {
+      if (this.excludes(relPath, stat.isDirectory())) {
         // Matches core's walkers: an excluded directory is still descended
         // (and materialized) when the strategy re-includes paths below it.
-        if (
-          stat.isDirectory() &&
-          this.ignore?.pruneExcludedDirectories === false
-        ) {
+        if (stat.isDirectory() && this.descendsExcluded) {
           this.descend(srcPath, destPath, relPath, relPath, chain);
         }
         continue;
@@ -270,6 +276,11 @@ class TreeCopier {
     }
 
     if (targetStat.isDirectory()) {
+      // Asked again as the directory it becomes, so a directory-only pattern
+      // (`node_modules/`) matches a linked directory.
+      if (this.excludes(relPath, true) && !this.descendsExcluded) {
+        return;
+      }
       this.descend(real, destPath, relPath, `${relPath} -> ${linkText}`, chain);
     } else if (targetStat.isFile()) {
       fs.copyFileSync(real, destPath);

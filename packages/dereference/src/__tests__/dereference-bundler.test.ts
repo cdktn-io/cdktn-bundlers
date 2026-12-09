@@ -23,6 +23,7 @@ import {
   writeTree,
 } from "./helpers";
 import {
+  describeIfDirLinks,
   describeIfSymlinks,
   testIfDirLinks,
   testIfSymlinks,
@@ -802,5 +803,97 @@ describeIfSymlinks("an internal link whose target is not in the output", () => {
     ).toThrow(
       /dangling symlink "util-link.js" -> "lib\/util.js".*exclude the link there too or stop excluding the target/,
     );
+  });
+});
+
+/**
+ * A gitignore-style `node_modules/` pattern: matches a directory of that name
+ * at any depth, never a file.
+ */
+const nodeModulesDirs: IIgnoreStrategy = {
+  ignores: ({ relativePath, isDirectory }) =>
+    isDirectory && relativePath.split("/").pop() === "node_modules",
+};
+
+describeIfDirLinks("ignoreStrategy on dereferenced directories", () => {
+  /**
+   * `node_modules` is an external directory link, `lib/node_modules` an
+   * internal one, and `notes/node_modules` a plain file.
+   */
+  function linkedNodeModules(): string {
+    const base = tmpDir();
+    writeTree(base, {
+      "nm/dep/index.js": "dep",
+      "app/index.js": "app",
+      "app/store/x.js": "x",
+      "app/notes/node_modules": "a file, not a directory",
+      "app/node_modules": { link: "../nm", type: "dir" },
+      "app/lib/node_modules": { link: "../store", type: "dir" },
+    });
+    return path.join(base, "app");
+  }
+
+  test("a `node_modules/` pattern excludes a linked node_modules (EXTERNAL)", () => {
+    const tree = listTree(
+      bundleDirect(
+        linkedNodeModules(),
+        new DereferenceBundler({ ignoreStrategy: nodeModulesDirs }),
+      ),
+    );
+    expect(tree["node_modules"]).toBeUndefined();
+    expect(tree["notes/node_modules"]).toBe("file:a file, not a directory");
+    // Kept as a link, it is not a directory in the output.
+    expect(tree["lib/node_modules"]).toMatch(/^link:/);
+  });
+
+  test("a `node_modules/` pattern excludes a linked node_modules (ALWAYS)", () => {
+    const tree = listTree(
+      bundleDirect(
+        linkedNodeModules(),
+        new DereferenceBundler({
+          follow: SymlinkFollow.ALWAYS,
+          ignoreStrategy: nodeModulesDirs,
+        }),
+      ),
+    );
+    expect(tree["node_modules"]).toBeUndefined();
+    expect(tree["lib/node_modules"]).toBeUndefined();
+    expect(tree["notes/node_modules"]).toBe("file:a file, not a directory");
+    expect(tree["store/x.js"]).toBe("file:x");
+  });
+
+  test("dereferenced content is matched at the link's location", () => {
+    const base = tmpDir();
+    writeTree(base, {
+      "shared/index.js": "shared",
+      "shared/node_modules/dep/index.js": "dep",
+      "app/index.js": "app",
+      "app/shared": { link: "../shared", type: "dir" },
+    });
+    const seen: string[] = [];
+    const record: IIgnoreStrategy = {
+      ignores: ({ relativePath, isDirectory }) => {
+        seen.push(`${relativePath}${isDirectory ? "/" : ""}`);
+        return relativePath === "shared/node_modules";
+      },
+    };
+    const tree = listTree(
+      bundleDirect(
+        path.join(base, "app"),
+        new DereferenceBundler({ ignoreStrategy: record }),
+      ),
+    );
+    expect(seen).toEqual([
+      "index.js",
+      "shared",
+      "shared/",
+      "shared/index.js",
+      "shared/node_modules/",
+    ]);
+    expect(Object.keys(tree)).toEqual([
+      "index.js",
+      "shared",
+      "shared/index.js",
+    ]);
   });
 });
