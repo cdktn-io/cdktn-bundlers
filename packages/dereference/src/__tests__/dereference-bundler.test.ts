@@ -8,11 +8,13 @@ import {
   AssetType,
   BundleOutputType,
   ExcludeIgnoreStrategy,
+  IIgnoreStrategy,
 } from "cdktn";
 import { DereferenceBundler, SymlinkFollow } from "../dereference-bundler";
 import {
   assetHash,
   cleanupTmpDirs,
+  Entry,
   listTree,
   readZip,
   synthAsset,
@@ -687,6 +689,118 @@ describe("Windows link handling", () => {
     });
     expect(() => onPlatform("linux", () => bundleDirect(base))).toThrow(
       /^EPERM/,
+    );
+  });
+});
+
+describeIfSymlinks("an internal link whose target is not in the output", () => {
+  function bundleExcluding(
+    tree: Record<string, Entry>,
+    ignoreStrategy: IIgnoreStrategy,
+  ): () => string {
+    const base = tmpDir();
+    writeTree(base, tree);
+    return () => bundleDirect(base, new DereferenceBundler({ ignoreStrategy }));
+  }
+
+  test("throws when the target directory is excluded", () => {
+    const run = bundleExcluding(
+      {
+        "index.js": "x",
+        "lib/util.js": "util",
+        "lib-link": { link: "lib", type: "dir" },
+      },
+      new ExcludeIgnoreStrategy(["lib"]),
+    );
+    expect(run).toThrow(
+      'DereferenceBundler: the symlink "lib-link" -> "lib" stays a link, but its target "lib" is not in the output',
+    );
+    expect(run).toThrow(
+      /Exclude "lib-link" as well, stop excluding the target, or use SymlinkFollow\.ALWAYS/,
+    );
+  });
+
+  test("throws when the target file is excluded", () => {
+    const run = bundleExcluding(
+      {
+        "lib/util.js": "util",
+        "util-link.js": { link: "lib/util.js", type: "file" },
+      },
+      new ExcludeIgnoreStrategy(["lib/util.js"]),
+    );
+    expect(run).toThrow(
+      'the symlink "util-link.js" -> "lib/util.js" stays a link, but its target "lib/util.js"',
+    );
+  });
+
+  test("throws for a two-hop chain whose final target is excluded", () => {
+    const run = bundleExcluding(
+      {
+        "c.js": "c",
+        "a.js": { link: "b.js", type: "file" },
+        "b.js": { link: "c.js", type: "file" },
+      },
+      new ExcludeIgnoreStrategy(["c.js"]),
+    );
+    expect(run).toThrow(
+      'the symlink "a.js" -> "b.js" stays a link, but its target "c.js"',
+    );
+  });
+
+  test("passes when the target directory is only partly excluded", () => {
+    const run = bundleExcluding(
+      {
+        "lib/util.js": "util",
+        "lib/util.js.map": "map",
+        "lib-link": { link: "lib", type: "dir" },
+      },
+      new ExcludeIgnoreStrategy(["*.map"]),
+    );
+    expect(listTree(run())).toEqual({
+      lib: "dir",
+      "lib/util.js": "file:util",
+      "lib-link": "link:lib",
+    });
+  });
+
+  test("passes when a negation re-includes content below the excluded target", () => {
+    const keepOnly: IIgnoreStrategy = {
+      pruneExcludedDirectories: false,
+      ignores: ({ relativePath }) =>
+        relativePath === "lib" ||
+        (relativePath.startsWith("lib/") && relativePath !== "lib/keep.js"),
+    };
+    const run = bundleExcluding(
+      {
+        "lib/keep.js": "keep",
+        "lib/drop.js": "drop",
+        "lib-link": { link: "lib", type: "dir" },
+      },
+      keepOnly,
+    );
+    expect(listTree(run())).toEqual({
+      lib: "dir",
+      "lib/keep.js": "file:keep",
+      "lib-link": "link:lib",
+    });
+  });
+
+  test("an asset-level exclude of the target fails as a dangling link in the bundler input", () => {
+    const base = tmpDir();
+    writeTree(base, {
+      "lib/util.js": "util",
+      "util-link.js": { link: "lib/util.js", type: "file" },
+    });
+    expect(() =>
+      synthAsset({
+        path: base,
+        type: AssetType.ARCHIVE,
+        assetHashType: AssetHashType.OUTPUT,
+        exclude: ["lib"],
+        bundler: new DereferenceBundler(),
+      }),
+    ).toThrow(
+      /dangling symlink "util-link.js" -> "lib\/util.js".*exclude the link there too or stop excluding the target/,
     );
   });
 });
