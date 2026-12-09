@@ -90,20 +90,24 @@ interface ChainEntry {
  *
  * **Use it with `assetHashType: AssetHashType.OUTPUT`.** The bundler has no
  * `bundlerKey`: under `OUTPUT` hashing core builds eagerly and hashes the
- * produced tree, which contains the dereferenced content, so a change behind
- * an external link changes the asset hash. Under the default `SOURCE`
+ * produced tree itself, which contains the dereferenced content, so a change
+ * behind an external link changes the asset hash. Under the default `SOURCE`
  * hashing, core hashes the *source* tree, where an external link is recorded
  * only by its target path; a change behind the link would then leave the hash
- * (and the deployed artifact) stale. The bundler cannot detect which hash
- * type it runs under, so this is not enforced.
+ * (and the deployed artifact) stale. A bundler cannot yet require a hash
+ * type, so this is not enforced.
  *
  * Behavior:
  *
  * - A link whose target cannot be resolved (dangling) is an error naming the
  *   link, unless `ignoreStrategy` excludes it.
+ * - A link kept under `EXTERNAL` whose target is not in the output (excluded
+ *   by `ignoreStrategy`) is an error naming the link and the target.
  * - Following a link into a directory that is already being copied (a link to
  *   an ancestor, or a loop of links) is an error naming the chain, rather than
  *   infinite recursion or duplicated content.
+ * - On Windows without Developer Mode a kept directory link becomes a
+ *   junction; a kept file link is an error pointing at `SymlinkFollow.ALWAYS`.
  * - Sockets, FIFOs and devices are skipped, as core's copy does.
  * - Regular files keep their permission bits.
  */
@@ -204,13 +208,8 @@ class TreeCopier {
   }
 
   /**
-   * Copy the children of `srcDir` into `destDir`.
-   *
-   * @param srcDir - the directory to read; for content reached through a
-   * link this is the link's real target
-   * @param destDir - where its children are written
-   * @param relDir - `/`-separated path of `destDir` relative to the output root
-   * @param chain - the real directories currently being descended
+   * Copy the children of `srcDir` (a link's real target, for dereferenced
+   * content) into `destDir`, whose `/`-separated output path is `relDir`.
    */
   private copyDirectory(
     srcDir: string,
@@ -351,13 +350,8 @@ class TreeCopier {
   }
 
   /**
-   * The text for an internal link kept as a link.
-   *
-   * A relative link written in the source tree whose target resolves the same
-   * way lexically is kept verbatim, so its hash and staged form are unchanged.
-   * Anything else (an absolute link, a link inside dereferenced content, a
-   * path that only resolves through other links) is rewritten as a relative
-   * path from the link's output location to the target's output location.
+   * A relative source link that resolves the same way lexically is kept
+   * verbatim; anything else is rewritten relative to its output location.
    */
   private internalLinkText(
     linkPath: string,
@@ -438,9 +432,8 @@ function isWithin(root: string, p: string): boolean {
 }
 
 /**
- * Carry a symlink's own permission bits over where the platform can set them
- * (macOS), so the canonical hash, which records link modes, matches the
- * source. On Linux link modes are always 0777 and `lchmod` does not exist.
+ * Carry a link's own mode over where `lchmod` exists (macOS), since the
+ * canonical hash records it; Linux link modes are always 0777.
  */
 function preserveLinkMode(dest: string, linkStat: fs.Stats): void {
   const lchmod = (fs as any).lchmodSync as
