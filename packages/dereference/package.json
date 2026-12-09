@@ -26,11 +26,11 @@
     "test": "jest"
   },
   "peerDependencies": {
-    "cdktn": "^0.25.0",
+    "cdktn": "^0.25.1",
     "constructs": "^10.6.0"
   },
   "devDependencies": {
-    "cdktn": "0.25.0",
+    "cdktn": "0.25.2",
     "constructs": "10.8.1",
     "fflate": "0.8.3",
     "jest": "30.5.2",
