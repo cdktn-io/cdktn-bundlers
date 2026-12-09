@@ -103,6 +103,9 @@ interface ChainEntry {
  *   link, unless `ignoreStrategy` excludes it.
  * - A link kept under `EXTERNAL` whose target is not in the output (excluded
  *   by `ignoreStrategy`) is an error naming the link and the target.
+ * - A link in dereferenced content that leads back into the asset source is
+ *   resolved against the asset's filtered copy, so the asset's exclusions
+ *   still apply; a link back to an excluded target is an error.
  * - Following a link into a directory that is already being copied (a link to
  *   an ancestor, or a loop of links) is an error naming the chain, rather than
  *   infinite recursion or duplicated content.
@@ -145,7 +148,16 @@ export class DereferenceBundler implements IAssetBundler {
       return BundleResult.file(target);
     }
 
-    new TreeCopier(root, outputDir, this.follow, this.ignoreStrategy).run();
+    const original = options.originalSource
+      ? safeRealpath(options.originalSource)
+      : undefined;
+    new TreeCopier(
+      root,
+      original ?? root,
+      outputDir,
+      this.follow,
+      this.ignoreStrategy,
+    ).run();
     return BundleResult.directory(outputDir);
   }
 }
@@ -165,8 +177,14 @@ interface KeptLink {
 class TreeCopier {
   private readonly keptLinks: KeptLink[] = [];
 
+  /**
+   * @param root - real path of the tree being copied (core's filtered copy
+   * when the asset has exclusions)
+   * @param originalRoot - real path of the asset source before exclusions
+   */
   constructor(
     private readonly root: string,
+    private readonly originalRoot: string,
     private readonly outputRoot: string,
     private readonly follow: SymlinkFollow,
     private readonly ignore?: IIgnoreStrategy,
@@ -252,11 +270,15 @@ class TreeCopier {
     chain: ChainEntry[],
   ): void {
     const linkText = fs.readlinkSync(linkPath);
-    const real = resolveOrThrow(
-      linkPath,
+    const real = this.intoFilteredSource(
+      resolveOrThrow(
+        linkPath,
+        relPath,
+        `symlink "${relPath}" -> "${linkText}"`,
+        chain,
+      ),
       relPath,
-      `symlink "${relPath}" -> "${linkText}"`,
-      chain,
+      linkText,
     );
     const internal = isWithin(this.root, real);
     const targetStat = fs.statSync(real);
@@ -316,6 +338,35 @@ class TreeCopier {
           `copy link targets instead of linking them.`,
       );
     }
+  }
+
+  /**
+   * Map a target in the unfiltered asset source (reached from dereferenced
+   * content) onto core's filtered copy, so the asset's exclusions still apply.
+   */
+  private intoFilteredSource(
+    real: string,
+    relPath: string,
+    linkText: string,
+  ): string {
+    if (
+      this.originalRoot === this.root ||
+      isWithin(this.root, real) ||
+      !isWithin(this.originalRoot, real)
+    ) {
+      return real;
+    }
+    const inSource = path.relative(this.originalRoot, real);
+    const mapped = path.join(this.root, inSource);
+    if (!fs.existsSync(mapped)) {
+      throw new Error(
+        `DereferenceBundler: the symlink "${relPath}" -> "${linkText}" leads ` +
+          `back into the asset source at "${toSlash(inSource) || "."}", which ` +
+          `the asset's exclude/ignoreStrategy removed. Exclude "${relPath}" ` +
+          `with the bundler's ignoreStrategy, or stop excluding the target.`,
+      );
+    }
+    return mapped;
   }
 
   /**

@@ -52,8 +52,11 @@ dangles.
 ## Excluding files
 
 The asset's own `exclude` / `ignoreStrategy` works as usual: core applies it to
-the source before the bundler runs. Core only sees what is inside the asset
-root, though. Content reached through an external link is never filtered by
+the source before the bundler runs. That also holds for a link inside
+dereferenced content that leads back into the asset: the bundler resolves it
+against core's filtered copy (via `BundleOptions.originalSource`), so excluded
+files stay out, and a link back to an excluded target is an error. Core only
+sees what is inside the asset root, though. Content reached through an external link is never filtered by
 core. To filter it, for example a linked workspace package's own
 `node_modules`, give the bundler an `ignoreStrategy`:
 

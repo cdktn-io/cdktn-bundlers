@@ -474,6 +474,61 @@ describe("DereferenceBundler", () => {
         expect(zip["shared/index.js"].data).toBe("shared v1");
         expect(zip["index.js.map"]).toBeUndefined();
       });
+
+      /** `ext/back` leads from dereferenced content back into `app/lib`. */
+      function backLinkTree(): string {
+        const base = tmpDir();
+        writeTree(base, {
+          "ext/x.js": "x",
+          "ext/back": { link: "../app/lib", type: "dir" },
+          "app/lib/u.js": "u",
+          "app/lib/u.test.js": "t",
+          "app/e": { link: "../ext", type: "dir" },
+        });
+        return path.join(base, "app");
+      }
+
+      function stageExcluding(follow: SymlinkFollow, exclude: string[]) {
+        return synthAsset({
+          path: backLinkTree(),
+          type: AssetType.DIRECTORY,
+          assetHashType: AssetHashType.OUTPUT,
+          exclude,
+          bundler: new DereferenceBundler({ follow }),
+        }).staged;
+      }
+
+      test("a back-link from dereferenced content stays a link into the filtered source (EXTERNAL)", () => {
+        expect(listTree(stageExcluding(SymlinkFollow.EXTERNAL, ["*.test.js"])))
+          .toEqual({
+            e: "dir",
+            "e/back": "link:../lib",
+            "e/x.js": "file:x",
+            lib: "dir",
+            "lib/u.js": "file:u",
+          });
+      });
+
+      test("a back-link from dereferenced content copies the filtered source (ALWAYS)", () => {
+        expect(listTree(stageExcluding(SymlinkFollow.ALWAYS, ["*.test.js"])))
+          .toEqual({
+            e: "dir",
+            "e/back": "dir",
+            "e/back/u.js": "file:u",
+            "e/x.js": "file:x",
+            lib: "dir",
+            "lib/u.js": "file:u",
+          });
+      });
+
+      test.each([SymlinkFollow.EXTERNAL, SymlinkFollow.ALWAYS])(
+        "a back-link to a target the asset excludes throws (%s)",
+        (follow) => {
+          expect(() => stageExcluding(follow, ["lib"])).toThrow(
+            /symlink "e\/back" -> "\.\.\/app\/lib" leads back into the asset source at "lib", which the asset's exclude\/ignoreStrategy removed/,
+          );
+        },
+      );
     },
   );
 
