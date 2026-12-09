@@ -156,7 +156,7 @@ describe("DereferenceBundler", () => {
     });
 
     test.each(matrix)(
-      "%s: except an absolute internal link, which is rewritten",
+      "%s: with an absolute internal link, which is rewritten relative",
       (_label, canonical, type) => {
         const src = linkFreeOfExternals();
         fs.symlinkSync(
@@ -173,7 +173,14 @@ describe("DereferenceBundler", () => {
           },
           canonical,
         );
-        expect(bundled).not.toEqual(plain);
+        // The canonical scheme records an in-root target relative to the
+        // root, so the rewrite is invisible to it; the legacy scheme hashes
+        // the raw link text.
+        if (canonical) {
+          expect(bundled).toEqual(plain);
+        } else {
+          expect(bundled).not.toEqual(plain);
+        }
       },
     );
   });
@@ -374,25 +381,23 @@ describe("DereferenceBundler", () => {
   });
 
   // (g)
-  describe("known core issue C1 (documents current cdktn behavior)", () => {
-    // When the *asset* sets exclude/ignoreStrategy, core hands the bundler a
-    // filtered copy under os.tmpdir() (AssetStaging.filteredSource). Core's
-    // copySync recreates links verbatim, so a relative link escaping the
-    // source root (`shared -> ../shared`) dangles in that copy. If core is
-    // fixed to absolutize escaping links in the filtered copy, this test
-    // should flip to expecting success.
-    test("asset-level exclude + relative escaping link dangles in the bundler input", () => {
+  describe("asset-level exclude (core filters the bundler input)", () => {
+    // Core's filtered input copy recreates an escaping link at its absolute
+    // real target, so a relative escape still resolves there.
+    test("a relative escaping link survives the filtered copy", () => {
       const { app } = monorepo();
       fs.writeFileSync(path.join(app, "index.js.map"), "map");
-      expect(() =>
-        synthAsset({
-          path: app,
-          type: AssetType.ARCHIVE,
-          assetHashType: AssetHashType.OUTPUT,
-          exclude: ["*.map"],
-          bundler: new DereferenceBundler(),
-        }),
-      ).toThrow(/dangling symlink "config.json" -> "..\/config.json"/);
+      const { staged } = synthAsset({
+        path: app,
+        type: AssetType.ARCHIVE,
+        assetHashType: AssetHashType.OUTPUT,
+        exclude: ["*.map"],
+        bundler: new DereferenceBundler(),
+      });
+      const zip = readZip(staged);
+      expect(zip["config.json"].data).toBe('{"v":1}');
+      expect(zip["shared/index.js"].data).toBe("shared v1");
+      expect(zip["index.js.map"]).toBeUndefined();
     });
 
     test("an absolute escaping link survives the filtered copy", () => {

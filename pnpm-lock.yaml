@@ -33,8 +33,8 @@ importers:
         specifier: 30.0.0
         version: 30.0.0
       cdktn:
-        specifier: 0.25.0
-        version: 0.25.0(constructs@10.8.1)
+        specifier: 0.25.2
+        version: 0.25.2(constructs@10.8.1)
       constructs:
         specifier: 10.8.1
         version: 10.8.1
@@ -873,6 +873,15 @@ packages:
 
   cdktn@0.25.0:
     resolution: {integrity: sha512-I5JyJIHakL7ZIuo3RpCojFG3ClWoeQihlaSfUHfdppYNlZASSkZbT9TdtrtG7XxlNQcMg+a2nOuaS5XJrk50qQ==}
+    peerDependencies:
+      constructs: ^10.6.0
+    bundledDependencies:
+      - fflate
+      - safe-stable-stringify
+      - semver
+
+  cdktn@0.25.2:
+    resolution: {integrity: sha512-uSbap94Lwj3VatDK0R9y1D5/LC33GW0nNSGVmQqSdi1E2T4699YvDb33UaC8rGZN8h2sAjJO5Mcz7UugN/EXKw==}
     peerDependencies:
       constructs: ^10.6.0
     bundledDependencies:
@@ -2807,6 +2816,10 @@ snapshots:
   case@1.6.3: {}
 
   cdktn@0.25.0(constructs@10.8.1):
+    dependencies:
+      constructs: 10.8.1
+
+  cdktn@0.25.2(constructs@10.8.1):
     dependencies:
       constructs: 10.8.1
 
