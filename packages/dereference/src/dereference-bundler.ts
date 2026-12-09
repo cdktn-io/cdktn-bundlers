@@ -222,23 +222,64 @@ class TreeCopier {
       chain,
     );
     const internal = isWithin(this.root, real);
+    const targetStat = fs.statSync(real);
 
     if (this.follow === SymlinkFollow.EXTERNAL && internal) {
-      fs.symlinkSync(
+      this.createLink(
         this.internalLinkText(linkPath, linkText, relPath, real),
+        real,
         destPath,
+        relPath,
+        targetStat.isDirectory(),
       );
       preserveLinkMode(destPath, linkStat);
       return;
     }
 
-    const targetStat = fs.statSync(real);
     if (targetStat.isDirectory()) {
       this.descend(real, destPath, relPath, `${relPath} -> ${linkText}`, chain);
     } else if (targetStat.isFile()) {
       fs.copyFileSync(real, destPath);
     }
     // A link to a socket, FIFO or device is skipped like the entry itself.
+  }
+
+  /**
+   * Create a kept link typed from its target, as core's `copySync` does; on
+   * Windows EPERM a directory link falls back to a junction into the output.
+   */
+  private createLink(
+    linkText: string,
+    real: string,
+    destPath: string,
+    relPath: string,
+    isDirectory: boolean,
+  ): void {
+    try {
+      fs.symlinkSync(linkText, destPath, isDirectory ? "dir" : "file");
+    } catch (e: any) {
+      if (process.platform !== "win32" || e?.code !== "EPERM") {
+        throw e;
+      }
+      if (isDirectory) {
+        fs.symlinkSync(this.outputPathOf(real), destPath, "junction");
+        return;
+      }
+      throw new Error(
+        `DereferenceBundler: cannot create the file symlink "${relPath}" -> ` +
+          `"${linkText}": ${e.message}. On Windows a file symlink needs ` +
+          `Developer Mode or an elevated shell (directory links fall back to ` +
+          `junctions). Enable Developer Mode, or use SymlinkFollow.ALWAYS to ` +
+          `copy link targets instead of linking them.`,
+      );
+    }
+  }
+
+  /**
+   * Where `real`, a real path inside the source root, lands in the output.
+   */
+  private outputPathOf(real: string): string {
+    return path.join(this.outputRoot, path.relative(this.root, real));
   }
 
   /**
@@ -289,11 +330,9 @@ class TreeCopier {
       }
     }
     const outputLink = path.join(this.outputRoot, ...relPath.split("/"));
-    const outputTarget = path.join(
-      this.outputRoot,
-      path.relative(this.root, real),
+    return (
+      path.relative(path.dirname(outputLink), this.outputPathOf(real)) || "."
     );
-    return path.relative(path.dirname(outputLink), outputTarget) || ".";
   }
 }
 
@@ -357,8 +396,7 @@ function isWithin(root: string, p: string): boolean {
  */
 function preserveLinkMode(dest: string, linkStat: fs.Stats): void {
   const lchmod = (fs as any).lchmodSync as
-    | ((p: string, mode: number) => void)
-    | undefined;
+    ((p: string, mode: number) => void) | undefined;
   if (typeof lchmod !== "function") {
     return;
   }

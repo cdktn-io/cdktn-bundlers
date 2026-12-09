@@ -30,23 +30,46 @@ export function cleanupTmpDirs(): void {
   }
 }
 
+export type LinkType = "file" | "dir";
+
 /**
- * Write a fixture tree. String values are file contents; `{ link }` values
- * are symlinks (target written verbatim); `{ dir: true }` is an empty dir.
+ * Write a fixture tree. String values are file contents; `{ link, type }`
+ * values are symlinks (target written verbatim); `{ dir: true }` is an empty
+ * dir. Links are created last, so their targets exist.
  */
-export type Entry = string | { link: string } | { dir: true };
+export type Entry = string | { link: string; type: LinkType } | { dir: true };
 
 export function writeTree(root: string, tree: Record<string, Entry>): void {
+  const links: Array<[string, { link: string; type: LinkType }]> = [];
   for (const [rel, entry] of Object.entries(tree)) {
     const full = path.join(root, rel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     if (typeof entry === "string") {
       fs.writeFileSync(full, entry);
     } else if ("link" in entry) {
-      fs.symlinkSync(entry.link, full);
+      links.push([full, entry]);
     } else {
       fs.mkdirSync(full, { recursive: true });
     }
+  }
+  for (const [full, entry] of links) {
+    symlink(entry.link, full, entry.type);
+  }
+}
+
+/**
+ * Create a typed symlink. Where a directory symlink needs privileges
+ * (stock Windows) it becomes a junction, as pnpm and npm create there.
+ */
+export function symlink(target: string, linkPath: string, type: LinkType) {
+  try {
+    fs.symlinkSync(target, linkPath, type);
+  } catch (e: any) {
+    if (type !== "dir" || e?.code !== "EPERM") {
+      throw e;
+    }
+    const absolute = path.resolve(path.dirname(linkPath), target);
+    fs.symlinkSync(absolute, linkPath, "junction");
   }
 }
 
