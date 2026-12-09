@@ -4,6 +4,7 @@
 // Probed rather than derived from `process.platform`, as in cdktn core's
 // test/helper/capabilities.ts, so Windows with Developer Mode gets coverage.
 
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -52,3 +53,11 @@ export const testIfDirLinks = canLinkDirectories ? test : test.skip;
 export const describeIfDirLinks = canLinkDirectories ? describe : describe.skip;
 export const testIfSymlinksAndPosix =
   canCreateSymlinks && hasPosixPermissions ? test : test.skip;
+
+/** Whether `mkfifo` can make a FIFO here (POSIX hosts). */
+export const canMakeFifos: boolean = probe((dir) => {
+  execFileSync("mkfifo", [path.join(dir, "fifo")], { stdio: "ignore" });
+});
+
+export const describeIfFifos =
+  canMakeFifos && canCreateSymlinks ? describe : describe.skip;

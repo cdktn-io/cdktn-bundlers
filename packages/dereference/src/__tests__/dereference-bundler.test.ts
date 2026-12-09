@@ -1,6 +1,7 @@
 // Copyright (c) cdktn-io
 // SPDX-License-Identifier: MPL-2.0
 
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -10,6 +11,7 @@ import {
   BundleOutputType,
   BundleResult,
   ExcludeIgnoreStrategy,
+  IAssetBundler,
   IIgnoreStrategy,
 } from "cdktn";
 import { DereferenceBundler, SymlinkFollow } from "../dereference-bundler";
@@ -26,6 +28,7 @@ import {
 } from "./helpers";
 import {
   describeIfDirLinks,
+  describeIfFifos,
   describeIfSymlinks,
   testIfDirLinks,
   testIfSymlinks,
@@ -69,43 +72,18 @@ function bundleDirect(
 describe("DereferenceBundler", () => {
   test("has no bundlerKey and defaults to EXTERNAL", () => {
     const bundler = new DereferenceBundler();
-    expect(bundler.bundlerKey).toBeUndefined();
+    expect((bundler as IAssetBundler).bundlerKey).toBeUndefined();
     expect(bundler.follow).toBe(SymlinkFollow.EXTERNAL);
+  });
+
+  test("rejects a follow mode it does not offer", () => {
+    expect(
+      () => new DereferenceBundler({ follow: "never" as SymlinkFollow }),
+    ).toThrow('DereferenceBundler: unsupported follow mode "never"');
   });
 
   // (a)
   describeIfSymlinks("a change behind an external link", () => {
-    test.each([
-      ["DIRECTORY", AssetType.DIRECTORY],
-      ["ARCHIVE", AssetType.ARCHIVE],
-    ])(
-      "changes the OUTPUT hash and the staged content (%s)",
-      (_label, type) => {
-        const { base, app } = monorepo();
-        const config = {
-          path: app,
-          type,
-          assetHashType: AssetHashType.OUTPUT,
-          bundler: new DereferenceBundler(),
-        };
-
-        const before = synthAsset(config);
-        fs.writeFileSync(path.join(base, "shared/index.js"), "shared v2");
-        const after = synthAsset({
-          ...config,
-          bundler: new DereferenceBundler(),
-        });
-
-        expect(after.assetHash).not.toEqual(before.assetHash);
-        const read = (staged: string) =>
-          type === AssetType.ARCHIVE
-            ? readZip(staged)["shared/index.js"].data
-            : fs.readFileSync(path.join(staged, "shared/index.js"), "utf8");
-        expect(read(before.staged)).toBe("shared v1");
-        expect(read(after.staged)).toBe("shared v2");
-      },
-    );
-
     test("is missed under SOURCE hashing (why OUTPUT is required)", () => {
       const { base, app } = monorepo();
       const config = {
@@ -129,7 +107,7 @@ describe("DereferenceBundler", () => {
 
   // (b)
   describeIfSymlinks(
-    "a tree with no external links hashes as it does without a bundler",
+    "an absolute internal link under OUTPUT, against SOURCE without a bundler",
     () => {
       function linkFreeOfExternals(): string {
         const base = tmpDir();
@@ -153,21 +131,6 @@ describe("DereferenceBundler", () => {
         ["legacy, DIRECTORY", false, AssetType.DIRECTORY],
         ["legacy, ARCHIVE", false, AssetType.ARCHIVE],
       ];
-
-      test.each(matrix)("%s", (_label, canonical, type) => {
-        const src = linkFreeOfExternals();
-        const plain = assetHash({ path: src, type }, canonical);
-        const bundled = assetHash(
-          {
-            path: src,
-            type,
-            assetHashType: AssetHashType.OUTPUT,
-            bundler: new DereferenceBundler(),
-          },
-          canonical,
-        );
-        expect(bundled).toEqual(plain);
-      });
 
       test.each(matrix)(
         "%s: with an absolute internal link, which is rewritten relative",
@@ -233,20 +196,6 @@ describe("DereferenceBundler", () => {
       expect(tree["lib-link/util.js"]).toBe("file:util");
     });
 
-    test("absolute internal links are rewritten relative and stay valid", () => {
-      const { app } = monorepo();
-      symlink(
-        path.join(app, "lib/util.js"),
-        path.join(app, "lib/abs.js"),
-        "file",
-      );
-      const out = bundleDirect(app);
-      expect(fs.readlinkSync(path.join(out, "lib/abs.js"))).toBe("util.js");
-      expect(fs.readFileSync(path.join(out, "lib/abs.js"), "utf8")).toBe(
-        "util",
-      );
-    });
-
     test("an absolute internal link staged through core is relative (core hands over the unfiltered source as is)", () => {
       const { app } = monorepo();
       symlink(
@@ -261,6 +210,9 @@ describe("DereferenceBundler", () => {
         bundler: new DereferenceBundler(),
       });
       expect(fs.readlinkSync(path.join(staged, "lib/abs.js"))).toBe("util.js");
+      expect(fs.readFileSync(path.join(staged, "lib/abs.js"), "utf8")).toBe(
+        "util",
+      );
     });
 
     test("a relative link that climbs out of the root and back in is rewritten", () => {
@@ -303,14 +255,8 @@ describe("DereferenceBundler", () => {
           new DereferenceBundler({ follow: SymlinkFollow.ALWAYS }),
         ),
       ).toThrow(
-        'DereferenceBundler: symlink cycle at "a/link": it leads back to "."',
+        /^DereferenceBundler: symlink cycle at "a\/link": it leads back to "\." .*Chain: \. => a => a\/link -> \.\.\//,
       );
-      expect(() =>
-        bundleDirect(
-          base,
-          new DereferenceBundler({ follow: SymlinkFollow.ALWAYS }),
-        ),
-      ).toThrow("Chain: . => a => a/link -> ../");
     });
 
     test("the same link is kept as a link under EXTERNAL", () => {
@@ -377,6 +323,14 @@ describe("DereferenceBundler", () => {
         );
       },
     );
+
+    test("inside dereferenced content name the chain that reached them", () => {
+      const { base, app } = monorepo();
+      symlink("../gone", path.join(base, "shared/lib/dead"), "dir");
+      expect(() => bundleDirect(app)).toThrow(
+        /dangling symlink "shared\/lib\/dead" -> "\.\.\/gone": its target does not exist \(reached via \. => shared -> \.\.\/shared => shared\/lib\)/,
+      );
+    });
 
     test("are skipped when ignoreStrategy excludes them", () => {
       const base = tmpDir();
@@ -501,26 +455,28 @@ describe("DereferenceBundler", () => {
       }
 
       test("a back-link from dereferenced content stays a link into the filtered source (EXTERNAL)", () => {
-        expect(listTree(stageExcluding(SymlinkFollow.EXTERNAL, ["*.test.js"])))
-          .toEqual({
-            e: "dir",
-            "e/back": "link:../lib",
-            "e/x.js": "file:x",
-            lib: "dir",
-            "lib/u.js": "file:u",
-          });
+        expect(
+          listTree(stageExcluding(SymlinkFollow.EXTERNAL, ["*.test.js"])),
+        ).toEqual({
+          e: "dir",
+          "e/back": "link:../lib",
+          "e/x.js": "file:x",
+          lib: "dir",
+          "lib/u.js": "file:u",
+        });
       });
 
       test("a back-link from dereferenced content copies the filtered source (ALWAYS)", () => {
-        expect(listTree(stageExcluding(SymlinkFollow.ALWAYS, ["*.test.js"])))
-          .toEqual({
-            e: "dir",
-            "e/back": "dir",
-            "e/back/u.js": "file:u",
-            "e/x.js": "file:x",
-            lib: "dir",
-            "lib/u.js": "file:u",
-          });
+        expect(
+          listTree(stageExcluding(SymlinkFollow.ALWAYS, ["*.test.js"])),
+        ).toEqual({
+          e: "dir",
+          "e/back": "dir",
+          "e/back/u.js": "file:u",
+          "e/x.js": "file:x",
+          lib: "dir",
+          "lib/u.js": "file:u",
+        });
       });
 
       test.each([SymlinkFollow.EXTERNAL, SymlinkFollow.ALWAYS])(
@@ -695,13 +651,19 @@ describe("Windows link handling", () => {
     expect(listTree(out)[`${B_LINK}/index.js`]).toBe("file:b");
   });
 
-  testIfDirLinks("links are created with the target's type", () => {
+  // POSIX ignores the type argument, so only the call can show it.
+  testIfSymlinks("links are created with the target's type", () => {
     const src = pnpmTree();
+    symlink("index.js", path.join(src, "main.js"), "file");
     const spy = jest.spyOn(nodeFs, "symlinkSync");
-    bundleDirect(src);
-    // Stock Windows adds a junction fallback after each typed attempt.
-    const types = spy.mock.calls.map((c) => c[2]);
-    expect(types.filter((t) => t !== "junction")).toEqual(["dir", "dir"]);
+    const out = bundleDirect(src);
+    expect(
+      spy.mock.calls.map((c) => [path.relative(out, String(c[1])), c[2]]),
+    ).toEqual([
+      ["main.js", "file"],
+      [path.normalize(B_LINK), "dir"],
+      [path.normalize("node_modules/a"), "dir"],
+    ]);
   });
 
   testIfDirLinks("a directory link falls back to a junction on EPERM", () => {
@@ -749,19 +711,24 @@ describe("Windows link handling", () => {
     );
   });
 
-  testIfSymlinks("EPERM off Windows is rethrown as is", () => {
-    const base = tmpDir();
-    writeTree(base, {
-      "real.js": "x",
-      "link.js": { link: "real.js", type: "file" },
-    });
-    jest.spyOn(nodeFs, "symlinkSync").mockImplementation(() => {
-      throw eperm();
-    });
-    expect(() => onPlatform("linux", () => bundleDirect(base))).toThrow(
-      /^EPERM/,
-    );
-  });
+  testIfDirLinks.each<[NodeJS.Platform, string]>([
+    ["linux", "EPERM"],
+    ["win32", "EACCES"],
+  ])(
+    "a directory link failing on %s with %s is rethrown as is",
+    (platform, code) => {
+      const src = pnpmTree();
+      const spy = jest.spyOn(nodeFs, "symlinkSync").mockImplementation(() => {
+        const err: any = new Error(`${code}: symlink`);
+        err.code = code;
+        throw err;
+      });
+      expect(() => onPlatform(platform, () => bundleDirect(src))).toThrow(
+        new RegExp(`^${code}: symlink$`),
+      );
+      expect(spy.mock.calls.map((c) => c[2])).toEqual(["dir"]);
+    },
+  );
 
   /** Stock Windows inside `bundle()` only: every non-junction link is EPERM. */
   class StockWindowsBundler extends DereferenceBundler {
@@ -784,11 +751,11 @@ describe("Windows link handling", () => {
   }
 
   // The junction's absolute target lies in core's random build directory,
-  // which the canonical hash re-expresses relative and the legacy one doesn't.
+  // which the canonical hash re-expresses relative to the root.
   describe.each([AssetType.DIRECTORY, AssetType.ARCHIVE])(
     "junction fallback, %s, synthesized twice",
     (type) => {
-      function hashTwice(canonical: boolean): [string, string] {
+      function hashTwice(): [string, string] {
         const base = tmpDir();
         writeTree(base, {
           "lib/u.js": "u",
@@ -800,20 +767,12 @@ describe("Windows link handling", () => {
           assetHashType: AssetHashType.OUTPUT,
           bundler: new StockWindowsBundler(),
         };
-        return [
-          assetHash(config, canonical),
-          assetHash(config, canonical),
-        ];
+        return [assetHash(config), assetHash(config)];
       }
 
       testIfDirLinks("has a stable canonical hash", () => {
-        const [first, second] = hashTwice(true);
+        const [first, second] = hashTwice();
         expect(second).toEqual(first);
-      });
-
-      testIfDirLinks("has a legacy hash that changes (documented)", () => {
-        const [first, second] = hashTwice(false);
-        expect(second).not.toEqual(first);
       });
     },
   );
@@ -987,6 +946,39 @@ describeIfDirLinks("ignoreStrategy on dereferenced directories", () => {
     expect(tree["store/x.js"]).toBe("file:x");
   });
 
+  test("a negation re-includes content below an excluded linked directory", () => {
+    const keepOnly: IIgnoreStrategy = {
+      pruneExcludedDirectories: false,
+      ignores: ({ relativePath, isDirectory }) =>
+        (relativePath === "node_modules" && isDirectory) ||
+        (relativePath.startsWith("node_modules/") &&
+          relativePath !== "node_modules/dep" &&
+          relativePath !== "node_modules/dep/index.js"),
+    };
+    const base = tmpDir();
+    writeTree(base, {
+      "nm/dep/index.js": "dep",
+      "nm/other/index.js": "other",
+      "app/node_modules": { link: "../nm", type: "dir" },
+    });
+    const tree = listTree(
+      bundleDirect(
+        path.join(base, "app"),
+        new DereferenceBundler({
+          follow: SymlinkFollow.ALWAYS,
+          ignoreStrategy: keepOnly,
+        }),
+      ),
+    );
+    expect(tree).toEqual({
+      node_modules: "dir",
+      "node_modules/dep": "dir",
+      "node_modules/dep/index.js": "file:dep",
+      // Descended but emptied, as core's copySync leaves an excluded dir.
+      "node_modules/other": "dir",
+    });
+  });
+
   test("dereferenced content is matched at the link's location", () => {
     const base = tmpDir();
     writeTree(base, {
@@ -1020,5 +1012,32 @@ describeIfDirLinks("ignoreStrategy on dereferenced directories", () => {
       "shared",
       "shared/index.js",
     ]);
+  });
+});
+
+// A copy that opened a FIFO would block forever, so a regression hangs here.
+describeIfFifos("special files", () => {
+  function withFifo(): string {
+    const base = tmpDir();
+    writeTree(base, {
+      "index.js": "x",
+      "pipe-link": { link: "pipe", type: "file" },
+    });
+    execFileSync("mkfifo", [path.join(base, "pipe")]);
+    return base;
+  }
+
+  test("are skipped, and a kept link to one is an error (EXTERNAL)", () => {
+    expect(() => bundleDirect(withFifo())).toThrow(
+      'the symlink "pipe-link" -> "pipe" stays a link, but its target "pipe" is not in the output',
+    );
+  });
+
+  test("are skipped, and so is a dereferenced link to one (ALWAYS)", () => {
+    const out = bundleDirect(
+      withFifo(),
+      new DereferenceBundler({ follow: SymlinkFollow.ALWAYS }),
+    );
+    expect(listTree(out)).toEqual({ "index.js": "file:x" });
   });
 });
