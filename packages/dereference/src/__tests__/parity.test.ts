@@ -69,7 +69,9 @@ function bundled(src: string, canonical: boolean, type: AssetType) {
 /** Every entry of a staged artifact, comparable across two synths. */
 function stagedContent(staged: string, type: AssetType) {
   if (type === AssetType.ARCHIVE) {
-    return Object.values(readZip(staged)).map((e) => `${e.kind} ${e.name}`);
+    return Object.values(readZip(staged)).map(
+      (e) => `${e.kind} ${e.name}: ${e.data}`,
+    );
   }
   return listTree(staged);
 }
@@ -125,10 +127,16 @@ describe("parity: core + DereferenceBundler + OUTPUT", () => {
       (_label, canonical, type) => {
         const base = tmpDir();
         const app = externalTree(base, false);
-        const before = bundled(app, canonical, type).assetHash;
+        const before = bundled(app, canonical, type);
         fs.appendFileSync(path.join(base, "shared/pkg/index.js"), "// v2\n");
-        const after = bundled(app, canonical, type).assetHash;
-        expect(after).not.toEqual(before);
+        const after = bundled(app, canonical, type);
+        expect(after.assetHash).not.toEqual(before.assetHash);
+        const rel = "node_modules/pkg/index.js";
+        expect(
+          type === AssetType.ARCHIVE
+            ? readZip(after.staged)[rel].data
+            : fs.readFileSync(path.join(after.staged, rel), "utf8"),
+        ).toBe("module.exports = 1;\n// v2\n");
       },
     );
   });
@@ -192,6 +200,8 @@ describe("parity: core + DereferenceBundler + OUTPUT", () => {
         writeAsset(src, {
           ...PLAIN,
           "link-a.txt": { link: "a.txt", type: "file" },
+          // Kept verbatim: the legacy hash records the raw link text.
+          "link-dot.txt": { link: "./sub/../a.txt", type: "file" },
           "link-sub": { link: "sub", type: "dir" },
           "sub/up-b.txt": { link: "../b.txt", type: "file" },
         });
