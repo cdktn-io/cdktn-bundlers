@@ -6,11 +6,12 @@ that replaces symlinks with the contents of their targets. Requires cdktn
 
 cdktn core never follows symlinks. It recreates them when it hashes, copies and
 zips an asset. That is right for a link that resolves inside the asset, but a
-link that points outside it can't ship portably. A `DIRECTORY` asset keeps it
-pointing at its absolute location on the build machine. An `ARCHIVE` asset
-rejects it under `canonicalAssetHashes`, and core's error points you to a
+relative link that points outside it can't ship portably. A `DIRECTORY` asset
+keeps it pointing at its absolute location on the build machine. An `ARCHIVE`
+asset rejects it under `canonicalAssetHashes`, and core's error points you to a
 bundler that dereferences the link. Without the flag, the link is zipped as
-written and dangles once extracted. Monorepos often symlink shared packages
+written and dangles once extracted. (A POSIX absolute link such as `/opt/...`
+is zipped as written either way.) Monorepos often symlink shared packages
 into a function directory (`functions/api/shared -> ../../packages/shared`),
 and a zip deployed to Lambda, Cloud Functions or Azure Functions needs the
 *contents*. `DereferenceBundler` copies the source into the bundler output and
@@ -46,8 +47,8 @@ const code = new TerraformAsset(this, "code", {
 Enable the `canonicalAssetHashes` feature flag. It makes hashes independent of
 the checkout location and of link text (an absolute and a relative link to the
 same in-root target hash the same). It also makes core reject an escaping link
-in an `ARCHIVE` built without this bundler, instead of zipping a link that
-dangles. On Windows without Developer Mode the flag is required for a stable
+(other than a POSIX absolute one) in an `ARCHIVE` built without this bundler,
+instead of zipping a link that dangles. On Windows without Developer Mode the flag is required for a stable
 hash (see [Windows](#windows)).
 
 ## Excluding files
@@ -57,8 +58,8 @@ the source before the bundler runs. That also holds for a link inside
 dereferenced content that leads back into the asset: the bundler resolves it
 against core's filtered copy (via `BundleOptions.originalSource`), so excluded
 files stay out, and a link back to an excluded target is an error. Core only
-sees what is inside the asset root, though. Content reached through an external link is never filtered by
-core. To filter it, for example a linked workspace package's own
+sees what is inside the asset root, though. Content reached through an external
+link is never filtered by core. To filter it, for example a linked workspace package's own
 `node_modules`, give the bundler an `ignoreStrategy`:
 
 ```ts
@@ -98,8 +99,10 @@ matches a linked `node_modules`. A strategy that sets
     That text can't resolve in the output, so it is rewritten to `lib`, as
     core does.
   - An absolute link is rewritten to a relative one, so it still resolves in
-    the output. (Core hands an unfiltered source to the bundler as is, absolute
-    links included.)
+    the output.
+  - Without an asset `exclude`, core hands the source over as is. With one,
+    the bundler reads core's filtered copy, where in-root links are already
+    relative and in normal form.
   - A link inside dereferenced content that points back into the source is
     rewritten relative to its new location.
 - **`SymlinkFollow.ALWAYS`**: every link is replaced, and the output contains no
@@ -109,7 +112,9 @@ Other rules:
 
 - **Dangling links are errors.** The message names the link and its target.
   To ship without the link, exclude it with `ignoreStrategy`. Excluded entries
-  are skipped before they are resolved. A link whose target is removed by the
+  are skipped before they are resolved. An absolute link meant to resolve only
+  on the deploy target (`/opt/...` for a Lambda layer) dangles on the build
+  machine, so it can be excluded but not shipped through this bundler. A link whose target is removed by the
   asset's own `exclude` dangles in the filtered input core hands the bundler,
   and fails the same way.
 - **A kept link whose target is not in the output is an error.** Under
@@ -155,59 +160,20 @@ When the source has no external links, the bundler output is the tree core
 would have staged. The `OUTPUT` hash then equals the hash the same asset gets
 without a bundler, for `DIRECTORY` and `ARCHIVE`, with `canonicalAssetHashes`
 on or off. The exceptions are without `canonicalAssetHashes` and come from
-links whose text the bundler has to rewrite: an absolute link that points
-inside the source, or a relative one that climbs above the root on its way.
-The legacy hash records raw link text, so the rewrite changes it. On Windows
+link text that changes on the way to the output: an absolute link that points
+inside the source, a relative one that climbs above the root on its way, or,
+when the asset has an `exclude`, any in-root link that core's filtered input
+re-expresses in normal form (`./sub/../a.txt` becomes `a.txt`). The legacy
+hash records raw link text, so the change shows in it. On Windows
 without Developer Mode, a kept directory link becomes a junction, and the
 legacy hash is not stable at all (see [Windows](#windows)).
 
-## Mapping AWS CDK `followSymlinks` (TerraConstructs and similar L2s)
+## Coming from AWS CDK `followSymlinks`
 
-| AWS CDK `followSymlinks` | cdktn                                                                          |
-| ------------------------ | ------------------------------------------------------------------------------ |
-| `NEVER`                  | no bundler (core's behavior)                                                   |
-| `EXTERNAL`               | `new DereferenceBundler({ follow: SymlinkFollow.EXTERNAL })`, `OUTPUT` hashing |
-| `ALWAYS`                 | `new DereferenceBundler({ follow: SymlinkFollow.ALWAYS })`, `OUTPUT` hashing   |
-| `BLOCK_EXTERNAL`         | not provided                                                                   |
-
-To keep CDK's `exclude` behaviour, set the patterns on the asset (for the
-source) and on the bundler's `ignoreStrategy` (for dereferenced content). CDK's
-default glob mode matches a slash-free pattern against the basename at any
-depth. `ExcludeIgnoreStrategy` anchors patterns at the root, so wrap the CDK
-matcher in an `IIgnoreStrategy` to keep the same semantics. If the user also
-passed `assetHashType: SOURCE` (or a custom hash) together with a follow mode,
-the L2 should reject the combination or override it to `OUTPUT`.
-
-### Differences from AWS CDK `SymlinkFollowMode`
-
-These are compared against aws-cdk-lib's `core/lib/fs/copy.ts` and
-`shouldFollow`.
-
-- **Where links are followed.** CDK applies the follow mode to both the
-  fingerprint and the copy. Here only the copy follows links, and identity
-  comes from `OUTPUT` hashing of the result.
-- **Internal or external.** CDK decides *lexically*: `path.resolve(dir, linkText)`
-  is compared to the root with a plain `startsWith`, so `/src/app-other` counts
-  as inside `/src/app`. This bundler compares *real* paths on path segment
-  boundaries. A link that reaches outside only through another link is
-  therefore treated as external.
-- **Exclude paths behind an external link.** Under `ALWAYS`, CDK and this
-  bundler both match content behind a link at the link's location. Under
-  `EXTERNAL`, CDK matches it at the target's own path relative to the root
-  (`../shared/node_modules`), so an anchored pattern such as
-  `shared/node_modules` never matches there, and its gitignore mode throws on
-  the `../` path. Basename patterns (`node_modules`, `*.map`) behave the same
-  in both. This bundler uses the link's location in both modes.
-- **Internal link text.** CDK copies internal links verbatim. This bundler
-  rewrites an absolute internal link, or a link inside dereferenced content
-  that points back into the source, as a relative link, so it stays valid
-  inside the artifact.
-- **Dangling links and excluded link targets.** CDK silently keeps a dangling
-  link under `EXTERNAL` and keeps a link whose target it excluded. This
-  bundler throws a named error.
-- **Cycles.** CDK has no cycle detection. An `ALWAYS` copy of a link to an
-  ancestor recurses until the filesystem fails. This bundler throws an error
-  that names the chain.
+`SymlinkFollow.EXTERNAL` and `ALWAYS` correspond to AWS CDK's modes of the
+same names, used with `OUTPUT` hashing. How CDK's `exclude` patterns map onto
+this bundler, and where its behaviour differs from CDK's `copyDirectory`, is in
+[docs/aws-cdk.md](https://github.com/cdktn-io/cdktn-bundlers/blob/main/packages/dereference/docs/aws-cdk.md).
 
 ## License
 

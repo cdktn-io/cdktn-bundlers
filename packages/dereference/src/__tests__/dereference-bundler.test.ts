@@ -82,7 +82,6 @@ describe("DereferenceBundler", () => {
     ).toThrow('DereferenceBundler: unsupported follow mode "never"');
   });
 
-  // (a)
   describeIfSymlinks("a change behind an external link", () => {
     test("is missed under SOURCE hashing (why OUTPUT is required)", () => {
       const { base, app } = monorepo();
@@ -105,7 +104,6 @@ describe("DereferenceBundler", () => {
     });
   });
 
-  // (b)
   describeIfSymlinks(
     "an absolute internal link under OUTPUT, against SOURCE without a bundler",
     () => {
@@ -164,7 +162,6 @@ describe("DereferenceBundler", () => {
     },
   );
 
-  // (c)
   describeIfSymlinks("internal links", () => {
     test("are preserved as links under EXTERNAL; external ones are dereferenced", () => {
       const { app } = monorepo();
@@ -241,7 +238,6 @@ describe("DereferenceBundler", () => {
     });
   });
 
-  // (d)
   describeIfSymlinks("cycles", () => {
     test("a link to an ancestor throws under ALWAYS, naming the chain", () => {
       const base = tmpDir();
@@ -306,7 +302,6 @@ describe("DereferenceBundler", () => {
     });
   });
 
-  // (e)
   describeIfSymlinks("dangling links", () => {
     test.each([SymlinkFollow.EXTERNAL, SymlinkFollow.ALWAYS])(
       "throw with the link path (%s)",
@@ -348,7 +343,6 @@ describe("DereferenceBundler", () => {
     });
   });
 
-  // (f)
   describeIfSymlinks("ignoreStrategy", () => {
     test("filters the output, matching dereferenced content under the link's path", () => {
       const { base, app } = monorepo();
@@ -389,7 +383,6 @@ describe("DereferenceBundler", () => {
     });
   });
 
-  // (g)
   describeIfSymlinks(
     "asset-level exclude (core filters the bundler input)",
     () => {
@@ -490,7 +483,6 @@ describe("DereferenceBundler", () => {
     },
   );
 
-  // (h)
   describeIfSymlinks("ARCHIVE contents", () => {
     test("EXTERNAL: external targets are regular entries, internal links stay symlink entries", () => {
       const { app } = monorepo();

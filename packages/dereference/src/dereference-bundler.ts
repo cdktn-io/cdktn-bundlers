@@ -22,8 +22,10 @@ import {
 export enum SymlinkFollow {
   /**
    * Dereference only links whose resolved target lies outside the source
-   * root. Links that resolve inside the root stay links (an absolute one is
-   * rewritten to a relative one so it still resolves in the output).
+   * root. Links that resolve inside the root stay links. A kept link's text
+   * is kept when it resolves in the output, otherwise it is rewritten as a
+   * relative link (an absolute link, a link whose text climbs above the root,
+   * or a link in dereferenced content that points back into the source).
    */
   EXTERNAL = "external",
 
@@ -57,7 +59,12 @@ export interface DereferenceBundlerProps {
    * `lstat`-based walkers do). When it is about to be dereferenced into a
    * directory it is queried again with `isDirectory: true`, so a
    * directory-only pattern such as `node_modules/` matches a linked
-   * `node_modules`. A link kept as a link is never re-queried.
+   * `node_modules`. A link kept as a link is never re-queried. A strategy
+   * with `pruneExcludedDirectories: false` is honoured as in core: excluded
+   * directories are still descended so negations can re-include entries.
+   *
+   * Excluding the target of a link kept under `SymlinkFollow.EXTERNAL`
+   * without excluding the link is an error, since the link would dangle.
    *
    * The asset's own `exclude` / `ignoreStrategy` is applied by core to the
    * source before the bundler runs, but never reaches content behind an
@@ -84,9 +91,10 @@ interface ChainEntry {
  *
  * cdktn core keeps symlinks as links when it hashes, copies and zips an
  * asset. That is correct for a link that resolves inside the artifact, but a
- * link pointing outside it (a monorepo package symlinked into a function
- * directory) cannot be shipped portably: core rejects it from a canonical
- * archive. This bundler materializes those targets.
+ * relative link pointing outside it (a monorepo package symlinked into a
+ * function directory) cannot be shipped portably: under
+ * `canonicalAssetHashes` core rejects it from an archive. This bundler
+ * materializes those targets.
  *
  * **Use it with `assetHashType: AssetHashType.OUTPUT`.** The bundler has no
  * `bundlerKey`: under `OUTPUT` hashing core builds eagerly and hashes the
@@ -99,8 +107,9 @@ interface ChainEntry {
  *
  * Behavior:
  *
- * - A link whose target cannot be resolved (dangling) is an error naming the
- *   link, unless `ignoreStrategy` excludes it.
+ * - A link whose target cannot be resolved on the build machine (dangling)
+ *   is an error naming the link, unless `ignoreStrategy` excludes it. That
+ *   includes an absolute link meant for the deploy target, such as `/opt/...`.
  * - A link kept under `EXTERNAL` whose target is not in the output (excluded
  *   by `ignoreStrategy`) is an error naming the link and the target.
  * - A link in dereferenced content that leads back into the asset source is
@@ -109,6 +118,8 @@ interface ChainEntry {
  * - Following a link into a directory that is already being copied (a link to
  *   an ancestor, or a loop of links) is an error naming the chain, rather than
  *   infinite recursion or duplicated content.
+ * - A file source is resolved and copied as a single file
+ *   (`BundleResult.file`).
  * - On Windows without Developer Mode a kept directory link becomes a
  *   junction; a kept file link is an error pointing at `SymlinkFollow.ALWAYS`.
  *   A junction's absolute target changes every synth, so only the canonical
@@ -127,6 +138,10 @@ export class DereferenceBundler implements IAssetBundler {
    */
   public readonly ignoreStrategy?: IIgnoreStrategy;
 
+  /**
+   * @param props - configuration; throws if `follow` is not a `SymlinkFollow`
+   * value.
+   */
   constructor(props: DereferenceBundlerProps = {}) {
     this.follow = props.follow ?? SymlinkFollow.EXTERNAL;
     this.ignoreStrategy = props.ignoreStrategy;
@@ -137,14 +152,19 @@ export class DereferenceBundler implements IAssetBundler {
     }
   }
 
+  /**
+   * Copy `options.source` into `options.outputDir`, dereferencing links as
+   * configured, and return the output directory (or the copied file for a
+   * file source). Throws on the errors listed on the class.
+   */
   public bundle(options: BundleOptions): BundleResult {
     const { source, outputDir } = options;
     const root = resolveOrThrow(source, source, "the asset source");
     const rootStat = fs.statSync(root);
 
     if (!rootStat.isDirectory()) {
-      // A file source has no links below it; core already follows a link at
-      // the asset root. Copy the resolved file under the source's name.
+      // A file source has nothing below it to dereference; copy the resolved
+      // file under the source's name.
       const target = path.join(outputDir, path.basename(source));
       fs.copyFileSync(root, target);
       return BundleResult.file(target);
