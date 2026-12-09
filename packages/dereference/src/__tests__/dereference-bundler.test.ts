@@ -261,6 +261,19 @@ describe("DereferenceBundler", () => {
       expect(fs.readlinkSync(path.join(staged, "lib/abs.js"))).toBe("util.js");
     });
 
+    test("a relative link that climbs out of the root and back in is rewritten", () => {
+      const base = tmpDir();
+      writeTree(base, {
+        "app/lib/u.js": "u",
+        "app/q": { link: "../app/lib", type: "dir" },
+        "app/sub/r": { link: "../../app/lib/u.js", type: "file" },
+      });
+      const out = bundleDirect(path.join(base, "app"));
+      expect(fs.readlinkSync(path.join(out, "q"))).toBe("lib");
+      expect(fs.readlinkSync(path.join(out, "sub/r"))).toBe("../lib/u.js");
+      expect(fs.readFileSync(path.join(out, "sub/r"), "utf8")).toBe("u");
+    });
+
     test("a link inside dereferenced content that points back into the source is rewritten for its new location", () => {
       const { base, app } = monorepo();
       // shared/back -> ../app/lib (internal by target, but written relative

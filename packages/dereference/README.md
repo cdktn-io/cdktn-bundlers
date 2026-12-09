@@ -89,7 +89,10 @@ matches a linked `node_modules`. A strategy that sets
   outside the source root is replaced by its target: a copy of the file, or the
   directory copied recursively. A link that resolves inside the root stays a
   link:
-  - A relative link written in the source is kept exactly as written.
+  - A relative link written in the source is kept exactly as written, unless
+    it climbs above the root on its way (`../app/lib` written in `app/`).
+    That text can't resolve in the output, so it is rewritten to `lib`, as
+    core does.
   - An absolute link is rewritten to a relative one, so it still resolves in
     the output. (Core hands an unfiltered source to the bundler as is, absolute
     links included.)
@@ -143,9 +146,10 @@ Developer Mode or an elevated shell. Without either:
 When the source has no external links, the bundler output is the tree core
 would have staged. The `OUTPUT` hash then equals the hash the same asset gets
 without a bundler, for `DIRECTORY` and `ARCHIVE`, with `canonicalAssetHashes`
-on or off. The one exception is an absolute link that points inside the
-source, without `canonicalAssetHashes`. The legacy hash records raw link text,
-so the relative rewrite changes it.
+on or off. The exceptions are without `canonicalAssetHashes` and come from
+links whose text the bundler has to rewrite: an absolute link that points
+inside the source, or a relative one that climbs above the root on its way.
+The legacy hash records raw link text, so the rewrite changes it.
 
 ## Mapping AWS CDK `followSymlinks` (TerraConstructs and similar L2s)
 

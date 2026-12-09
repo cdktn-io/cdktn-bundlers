@@ -197,6 +197,27 @@ describe("parity: core + DereferenceBundler + OUTPUT", () => {
         });
         expectSameHash(src, canonical, type);
       });
+
+      // The legacy SOURCE hash records the raw `../app/lib` text, which no
+      // valid output can keep, so only the canonical hashes are compared.
+      test.each(MATRIX)(
+        "%s: a link that climbs out of the root and back in",
+        (_label, canonical, type) => {
+          const src = path.join(tmpDir(), "app");
+          writeAsset(src, {
+            ...PLAIN,
+            q: { link: "../app/sub", type: "dir" },
+          });
+          const plain = synthAsset({ path: src, type }, canonical);
+          const out = bundled(src, canonical, type);
+          expect(stagedContent(out.staged, type)).toEqual(
+            stagedContent(plain.staged, type),
+          );
+          if (canonical) {
+            expect(out.assetHash).toEqual(plain.assetHash);
+          }
+        },
+      );
     });
 
     test.each(MATRIX)("%s: excludes only", (_label, canonical, type) => {

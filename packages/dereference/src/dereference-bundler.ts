@@ -350,8 +350,8 @@ class TreeCopier {
   }
 
   /**
-   * A relative source link that resolves the same way lexically is kept
-   * verbatim; anything else is rewritten relative to its output location.
+   * A relative source link whose lexical walk never leaves the root and ends
+   * at `real` is kept verbatim; anything else is rewritten for the output.
    */
   private internalLinkText(
     linkPath: string,
@@ -361,11 +361,13 @@ class TreeCopier {
   ): string {
     const linkIsInSourceTree =
       path.join(this.root, ...relPath.split("/")) === linkPath;
-    if (linkIsInSourceTree && !path.isAbsolute(linkText)) {
-      const lexical = path.resolve(path.dirname(linkPath), linkText);
-      if (isWithin(this.root, lexical) && safeRealpath(lexical) === real) {
-        return linkText;
-      }
+    if (
+      linkIsInSourceTree &&
+      !path.isAbsolute(linkText) &&
+      lexicalWalkStaysInRoot(relPath, linkText) &&
+      safeRealpath(path.resolve(path.dirname(linkPath), linkText)) === real
+    ) {
+      return linkText;
     }
     const outputLink = path.join(this.outputRoot, ...relPath.split("/"));
     return (
@@ -406,6 +408,26 @@ function resolveOrThrow(
     }
     throw e;
   }
+}
+
+/**
+ * Whether `linkText`, read from the link at root-relative `relPath`, never
+ * climbs above the root on its way (`../app/lib` from root `app` does).
+ */
+function lexicalWalkStaysInRoot(relPath: string, linkText: string): boolean {
+  let depth = relPath.split("/").length - 1;
+  const separators = process.platform === "win32" ? /[\\/]/ : /\//;
+  for (const segment of linkText.split(separators)) {
+    if (segment === "..") {
+      depth--;
+      if (depth < 0) {
+        return false;
+      }
+    } else if (segment !== "" && segment !== ".") {
+      depth++;
+    }
+  }
+  return true;
 }
 
 function toSlash(p: string): string {
