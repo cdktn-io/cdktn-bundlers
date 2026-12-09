@@ -53,12 +53,9 @@ export interface DereferenceBundlerProps {
    * skipped before it is resolved, so excluding a dangling link avoids the
    * dangling-link error.
    *
-   * Prefer this over the asset's own `exclude` / `ignoreStrategy`. When the
-   * asset sets those, cdktn core hands the bundler a filtered temporary copy
-   * of the source in which relative links that escape the source root no
-   * longer resolve (the bundler then fails with a dangling-link error). Under
-   * `AssetHashType.OUTPUT`, filtering here instead is safe: identity follows
-   * the produced tree.
+   * The asset's own `exclude` / `ignoreStrategy` is applied by core to the
+   * source before the bundler runs, but never reaches content behind an
+   * external link; this option is how to filter that content.
    *
    * @default - nothing is excluded
    */
@@ -82,8 +79,8 @@ interface ChainEntry {
  * cdktn core keeps symlinks as links when it hashes, copies and zips an
  * asset. That is correct for a link that resolves inside the artifact, but a
  * link pointing outside it (a monorepo package symlinked into a function
- * directory) ships as a dangling link. This bundler materializes those
- * targets.
+ * directory) cannot be shipped portably: core rejects it from a canonical
+ * archive. This bundler materializes those targets.
  *
  * **Use it with `assetHashType: AssetHashType.OUTPUT`.** The bundler has no
  * `bundlerKey`: under `OUTPUT` hashing core builds eagerly and hashes the
@@ -319,10 +316,9 @@ function resolveOrThrow(
     if (e?.code === "ENOENT" || e?.code === "ENOTDIR") {
       throw new Error(
         `DereferenceBundler: dangling ${what}: its target does not exist${via}. ` +
-          `Remove the link or exclude "${relPath}" with ignoreStrategy. If the ` +
-          `asset sets exclude/ignoreStrategy, a relative link escaping the ` +
-          `source root dangles in the filtered copy cdktn hands the bundler; ` +
-          `move the exclusions to the bundler's ignoreStrategy.`,
+          `Remove the link or exclude "${relPath}" with ignoreStrategy. If ` +
+          `the asset's own exclude/ignoreStrategy removes the target, exclude ` +
+          `the link there too or stop excluding the target.`,
       );
     }
     if (e?.code === "ELOOP") {

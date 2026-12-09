@@ -230,6 +230,21 @@ describe("DereferenceBundler", () => {
       );
     });
 
+    test("an absolute internal link staged through core is relative (core hands over the unfiltered source as is)", () => {
+      const { app } = monorepo();
+      fs.symlinkSync(
+        path.join(app, "lib/util.js"),
+        path.join(app, "lib/abs.js"),
+      );
+      const { staged } = synthAsset({
+        path: app,
+        type: AssetType.DIRECTORY,
+        assetHashType: AssetHashType.OUTPUT,
+        bundler: new DereferenceBundler(),
+      });
+      expect(fs.readlinkSync(path.join(staged, "lib/abs.js"))).toBe("util.js");
+    });
+
     test("a link inside dereferenced content that points back into the source is rewritten for its new location", () => {
       const { base, app } = monorepo();
       // shared/back -> ../app/lib (internal by target, but written relative
@@ -363,7 +378,7 @@ describe("DereferenceBundler", () => {
       expect(tree["shared/node_modules"]).toBeUndefined();
     });
 
-    test("is the C1 workaround: exclusions on the bundler keep escaping links resolvable", () => {
+    test("can filter in place of the asset-level exclude", () => {
       const { app } = monorepo();
       fs.writeFileSync(path.join(app, "index.js.map"), "map");
       const { staged } = synthAsset({
