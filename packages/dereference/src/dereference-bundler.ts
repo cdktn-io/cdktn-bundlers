@@ -111,6 +111,8 @@ interface ChainEntry {
  *   infinite recursion or duplicated content.
  * - On Windows without Developer Mode a kept directory link becomes a
  *   junction; a kept file link is an error pointing at `SymlinkFollow.ALWAYS`.
+ *   A junction's absolute target changes every synth, so only the canonical
+ *   hash (`canonicalAssetHashes`) is stable there.
  * - Sockets, FIFOs and devices are skipped, as core's copy does.
  * - Regular files keep their permission bits.
  */
