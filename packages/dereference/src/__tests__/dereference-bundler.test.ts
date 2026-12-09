@@ -6,7 +6,9 @@ import * as path from "path";
 import {
   AssetHashType,
   AssetType,
+  BundleOptions,
   BundleOutputType,
+  BundleResult,
   ExcludeIgnoreStrategy,
   IIgnoreStrategy,
 } from "cdktn";
@@ -760,6 +762,61 @@ describe("Windows link handling", () => {
       /^EPERM/,
     );
   });
+
+  /** Stock Windows inside `bundle()` only: every non-junction link is EPERM. */
+  class StockWindowsBundler extends DereferenceBundler {
+    public bundle(options: BundleOptions): BundleResult {
+      const real = nodeFs.symlinkSync;
+      const spy = jest
+        .spyOn(nodeFs, "symlinkSync")
+        .mockImplementation((target, p, type) => {
+          if (type !== "junction") {
+            throw eperm();
+          }
+          real(target, p, type);
+        });
+      try {
+        return onPlatform("win32", () => super.bundle(options));
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  }
+
+  // The junction's absolute target lies in core's random build directory,
+  // which the canonical hash re-expresses relative and the legacy one doesn't.
+  describe.each([AssetType.DIRECTORY, AssetType.ARCHIVE])(
+    "junction fallback, %s, synthesized twice",
+    (type) => {
+      function hashTwice(canonical: boolean): [string, string] {
+        const base = tmpDir();
+        writeTree(base, {
+          "lib/u.js": "u",
+          l: { link: "lib", type: "dir" },
+        });
+        const config = {
+          path: base,
+          type,
+          assetHashType: AssetHashType.OUTPUT,
+          bundler: new StockWindowsBundler(),
+        };
+        return [
+          assetHash(config, canonical),
+          assetHash(config, canonical),
+        ];
+      }
+
+      testIfDirLinks("has a stable canonical hash", () => {
+        const [first, second] = hashTwice(true);
+        expect(second).toEqual(first);
+      });
+
+      testIfDirLinks("has a legacy hash that changes (documented)", () => {
+        const [first, second] = hashTwice(false);
+        expect(second).not.toEqual(first);
+      });
+    },
+  );
 });
 
 describeIfSymlinks("an internal link whose target is not in the output", () => {

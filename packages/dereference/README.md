@@ -47,7 +47,8 @@ Enable the `canonicalAssetHashes` feature flag. It makes hashes independent of
 the checkout location and of link text (an absolute and a relative link to the
 same in-root target hash the same). It also makes core reject an escaping link
 in an `ARCHIVE` built without this bundler, instead of zipping a link that
-dangles.
+dangles. On Windows without Developer Mode the flag is required for a stable
+hash (see [Windows](#windows)).
 
 ## Excluding files
 
@@ -139,6 +140,10 @@ Developer Mode or an elevated shell. Without either:
   covers pnpm and npm-workspaces trees, whose links are all directory links.
   Core's canonical hash and its archive record the junction as a relative
   link again.
+  **Enable `canonicalAssetHashes` there.** A junction stores an absolute
+  target, which points into core's temporary build directory, a new one on
+  every synth. The legacy hash records that raw text, so without the flag the
+  asset hash changes on every synth and the asset redeploys each time.
 - a file link can't fall back, because junctions only represent directories.
   The bundler throws an error that names the two ways out: enable Developer
   Mode, or use `SymlinkFollow.ALWAYS`, which copies every target and creates
@@ -152,7 +157,9 @@ without a bundler, for `DIRECTORY` and `ARCHIVE`, with `canonicalAssetHashes`
 on or off. The exceptions are without `canonicalAssetHashes` and come from
 links whose text the bundler has to rewrite: an absolute link that points
 inside the source, or a relative one that climbs above the root on its way.
-The legacy hash records raw link text, so the rewrite changes it.
+The legacy hash records raw link text, so the rewrite changes it. On Windows
+without Developer Mode, a kept directory link becomes a junction, and the
+legacy hash is not stable at all (see [Windows](#windows)).
 
 ## Mapping AWS CDK `followSymlinks` (TerraConstructs and similar L2s)
 
