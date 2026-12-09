@@ -16,9 +16,16 @@ import {
   listTree,
   readZip,
   synthAsset,
+  symlink,
   tmpDir,
   writeTree,
 } from "./helpers";
+import {
+  describeIfSymlinks,
+  testIfDirLinks,
+  testIfSymlinks,
+  testIfSymlinksAndPosix,
+} from "./capabilities";
 
 afterEach(cleanupTmpDirs);
 
@@ -34,10 +41,10 @@ function monorepo(): { base: string; app: string } {
     "config.json": '{"v":1}',
     "app/index.js": "app",
     "app/lib/util.js": "util",
-    "app/util-link.js": { link: "lib/util.js" },
-    "app/lib-link": { link: "lib" },
-    "app/shared": { link: "../shared" },
-    "app/config.json": { link: "../config.json" },
+    "app/util-link.js": { link: "lib/util.js", type: "file" },
+    "app/lib-link": { link: "lib", type: "dir" },
+    "app/shared": { link: "../shared", type: "dir" },
+    "app/config.json": { link: "../config.json", type: "file" },
   });
   return { base, app: path.join(base, "app") };
 }
@@ -62,7 +69,7 @@ describe("DereferenceBundler", () => {
   });
 
   // (a)
-  describe("a change behind an external link", () => {
+  describeIfSymlinks("a change behind an external link", () => {
     test.each([
       ["DIRECTORY", AssetType.DIRECTORY],
       ["ARCHIVE", AssetType.ARCHIVE],
@@ -116,53 +123,34 @@ describe("DereferenceBundler", () => {
   });
 
   // (b)
-  describe("a tree with no external links hashes as it does without a bundler", () => {
-    function linkFreeOfExternals(): string {
-      const base = tmpDir();
-      writeTree(base, {
-        "src/index.js": "index",
-        "src/lib/a.js": "a",
-        "src/lib/nested/b.js": "b",
-        "src/empty": { dir: true },
-        "src/bin/run.sh": "#!/bin/sh\necho hi\n",
-        "src/a-link.js": { link: "lib/a.js" },
-        "src/lib-link": { link: "lib" },
-        "src/lib/nested/up.js": { link: "../a.js" },
-      });
-      fs.chmodSync(path.join(base, "src/bin/run.sh"), 0o755);
-      return path.join(base, "src");
-    }
+  describeIfSymlinks(
+    "a tree with no external links hashes as it does without a bundler",
+    () => {
+      function linkFreeOfExternals(): string {
+        const base = tmpDir();
+        writeTree(base, {
+          "src/index.js": "index",
+          "src/lib/a.js": "a",
+          "src/lib/nested/b.js": "b",
+          "src/empty": { dir: true },
+          "src/bin/run.sh": "#!/bin/sh\necho hi\n",
+          "src/a-link.js": { link: "lib/a.js", type: "file" },
+          "src/lib-link": { link: "lib", type: "dir" },
+          "src/lib/nested/up.js": { link: "../a.js", type: "file" },
+        });
+        fs.chmodSync(path.join(base, "src/bin/run.sh"), 0o755);
+        return path.join(base, "src");
+      }
 
-    const matrix: Array<[string, boolean, AssetType]> = [
-      ["canonical, DIRECTORY", true, AssetType.DIRECTORY],
-      ["canonical, ARCHIVE", true, AssetType.ARCHIVE],
-      ["legacy, DIRECTORY", false, AssetType.DIRECTORY],
-      ["legacy, ARCHIVE", false, AssetType.ARCHIVE],
-    ];
+      const matrix: Array<[string, boolean, AssetType]> = [
+        ["canonical, DIRECTORY", true, AssetType.DIRECTORY],
+        ["canonical, ARCHIVE", true, AssetType.ARCHIVE],
+        ["legacy, DIRECTORY", false, AssetType.DIRECTORY],
+        ["legacy, ARCHIVE", false, AssetType.ARCHIVE],
+      ];
 
-    test.each(matrix)("%s", (_label, canonical, type) => {
-      const src = linkFreeOfExternals();
-      const plain = assetHash({ path: src, type }, canonical);
-      const bundled = assetHash(
-        {
-          path: src,
-          type,
-          assetHashType: AssetHashType.OUTPUT,
-          bundler: new DereferenceBundler(),
-        },
-        canonical,
-      );
-      expect(bundled).toEqual(plain);
-    });
-
-    test.each(matrix)(
-      "%s: with an absolute internal link, which is rewritten relative",
-      (_label, canonical, type) => {
+      test.each(matrix)("%s", (_label, canonical, type) => {
         const src = linkFreeOfExternals();
-        fs.symlinkSync(
-          path.join(src, "lib/a.js"),
-          path.join(src, "abs-link.js"),
-        );
         const plain = assetHash({ path: src, type }, canonical);
         const bundled = assetHash(
           {
@@ -173,20 +161,43 @@ describe("DereferenceBundler", () => {
           },
           canonical,
         );
-        // The canonical scheme records an in-root target relative to the
-        // root, so the rewrite is invisible to it; the legacy scheme hashes
-        // the raw link text.
-        if (canonical) {
-          expect(bundled).toEqual(plain);
-        } else {
-          expect(bundled).not.toEqual(plain);
-        }
-      },
-    );
-  });
+        expect(bundled).toEqual(plain);
+      });
+
+      test.each(matrix)(
+        "%s: with an absolute internal link, which is rewritten relative",
+        (_label, canonical, type) => {
+          const src = linkFreeOfExternals();
+          symlink(
+            path.join(src, "lib/a.js"),
+            path.join(src, "abs-link.js"),
+            "file",
+          );
+          const plain = assetHash({ path: src, type }, canonical);
+          const bundled = assetHash(
+            {
+              path: src,
+              type,
+              assetHashType: AssetHashType.OUTPUT,
+              bundler: new DereferenceBundler(),
+            },
+            canonical,
+          );
+          // The canonical scheme records an in-root target relative to the
+          // root, so the rewrite is invisible to it; the legacy scheme hashes
+          // the raw link text.
+          if (canonical) {
+            expect(bundled).toEqual(plain);
+          } else {
+            expect(bundled).not.toEqual(plain);
+          }
+        },
+      );
+    },
+  );
 
   // (c)
-  describe("internal links", () => {
+  describeIfSymlinks("internal links", () => {
     test("are preserved as links under EXTERNAL; external ones are dereferenced", () => {
       const { app } = monorepo();
       expect(listTree(bundleDirect(app))).toEqual({
@@ -219,9 +230,10 @@ describe("DereferenceBundler", () => {
 
     test("absolute internal links are rewritten relative and stay valid", () => {
       const { app } = monorepo();
-      fs.symlinkSync(
+      symlink(
         path.join(app, "lib/util.js"),
         path.join(app, "lib/abs.js"),
+        "file",
       );
       const out = bundleDirect(app);
       expect(fs.readlinkSync(path.join(out, "lib/abs.js"))).toBe("util.js");
@@ -232,9 +244,10 @@ describe("DereferenceBundler", () => {
 
     test("an absolute internal link staged through core is relative (core hands over the unfiltered source as is)", () => {
       const { app } = monorepo();
-      fs.symlinkSync(
+      symlink(
         path.join(app, "lib/util.js"),
         path.join(app, "lib/abs.js"),
+        "file",
       );
       const { staged } = synthAsset({
         path: app,
@@ -249,7 +262,7 @@ describe("DereferenceBundler", () => {
       const { base, app } = monorepo();
       // shared/back -> ../app/lib (internal by target, but written relative
       // to shared/, which lands at app-output/shared/).
-      fs.symlinkSync("../app/lib", path.join(base, "shared/back"));
+      symlink("../app/lib", path.join(base, "shared/back"), "dir");
       const out = bundleDirect(app);
       expect(fs.readlinkSync(path.join(out, "shared/back"))).toBe("../lib");
       expect(
@@ -259,10 +272,13 @@ describe("DereferenceBundler", () => {
   });
 
   // (d)
-  describe("cycles", () => {
+  describeIfSymlinks("cycles", () => {
     test("a link to an ancestor throws under ALWAYS, naming the chain", () => {
       const base = tmpDir();
-      writeTree(base, { "a/file": "x", "a/link": { link: "../" } });
+      writeTree(base, {
+        "a/file": "x",
+        "a/link": { link: "../", type: "dir" },
+      });
       expect(() =>
         bundleDirect(
           base,
@@ -281,7 +297,10 @@ describe("DereferenceBundler", () => {
 
     test("the same link is kept as a link under EXTERNAL", () => {
       const base = tmpDir();
-      writeTree(base, { "a/file": "x", "a/link": { link: "../" } });
+      writeTree(base, {
+        "a/file": "x",
+        "a/link": { link: "../", type: "dir" },
+      });
       expect(fs.readlinkSync(path.join(bundleDirect(base), "a/link"))).toBe(
         "../",
       );
@@ -289,7 +308,10 @@ describe("DereferenceBundler", () => {
 
     test("an external link to a directory containing the source throws under EXTERNAL", () => {
       const base = tmpDir();
-      writeTree(base, { "app/index.js": "x", "app/up": { link: ".." } });
+      writeTree(base, {
+        "app/index.js": "x",
+        "app/up": { link: "..", type: "dir" },
+      });
       expect(() => bundleDirect(path.join(base, "app"))).toThrow(
         /symlink cycle at "up\/app": it leads back to "\." .*Chain: \. => up -> \.\. => up\/app/,
       );
@@ -299,9 +321,9 @@ describe("DereferenceBundler", () => {
       const base = tmpDir();
       writeTree(base, {
         "app/index.js": "x",
-        "app/ext": { link: "../ext" },
+        "app/ext": { link: "../ext", type: "dir" },
         "ext/file": "y",
-        "ext/again": { link: "../ext" },
+        "ext/again": { link: "../ext", type: "dir" },
       });
       expect(() => bundleDirect(path.join(base, "app"))).toThrow(
         /symlink cycle at "ext\/again".*Chain: \. => ext -> \.\.\/ext => ext\/again -> \.\.\/ext/,
@@ -311,8 +333,8 @@ describe("DereferenceBundler", () => {
     test("a loop of links (ELOOP) throws", () => {
       const base = tmpDir();
       writeTree(base, {
-        "a.js": { link: "b.js" },
-        "b.js": { link: "a.js" },
+        "a.js": { link: "b.js", type: "file" },
+        "b.js": { link: "a.js", type: "file" },
       });
       expect(() => bundleDirect(base)).toThrow(
         /DereferenceBundler: symlink cycle at symlink "a.js" -> "b.js"/,
@@ -321,14 +343,14 @@ describe("DereferenceBundler", () => {
   });
 
   // (e)
-  describe("dangling links", () => {
+  describeIfSymlinks("dangling links", () => {
     test.each([SymlinkFollow.EXTERNAL, SymlinkFollow.ALWAYS])(
       "throw with the link path (%s)",
       (follow) => {
         const base = tmpDir();
         writeTree(base, {
           "index.js": "x",
-          "lib/missing.js": { link: "../nope.js" },
+          "lib/missing.js": { link: "../nope.js", type: "file" },
         });
         expect(() =>
           bundleDirect(base, new DereferenceBundler({ follow })),
@@ -342,7 +364,7 @@ describe("DereferenceBundler", () => {
       const base = tmpDir();
       writeTree(base, {
         "index.js": "x",
-        "lib/missing.js": { link: "../nope.js" },
+        "lib/missing.js": { link: "../nope.js", type: "file" },
       });
       const out = bundleDirect(
         base,
@@ -355,7 +377,7 @@ describe("DereferenceBundler", () => {
   });
 
   // (f)
-  describe("ignoreStrategy", () => {
+  describeIfSymlinks("ignoreStrategy", () => {
     test("filters the output, matching dereferenced content under the link's path", () => {
       const { base, app } = monorepo();
       writeTree(base, {
@@ -396,48 +418,51 @@ describe("DereferenceBundler", () => {
   });
 
   // (g)
-  describe("asset-level exclude (core filters the bundler input)", () => {
-    // Core's filtered input copy recreates an escaping link at its absolute
-    // real target, so a relative escape still resolves there.
-    test("a relative escaping link survives the filtered copy", () => {
-      const { app } = monorepo();
-      fs.writeFileSync(path.join(app, "index.js.map"), "map");
-      const { staged } = synthAsset({
-        path: app,
-        type: AssetType.ARCHIVE,
-        assetHashType: AssetHashType.OUTPUT,
-        exclude: ["*.map"],
-        bundler: new DereferenceBundler(),
+  describeIfSymlinks(
+    "asset-level exclude (core filters the bundler input)",
+    () => {
+      // Core's filtered input copy recreates an escaping link at its absolute
+      // real target, so a relative escape still resolves there.
+      test("a relative escaping link survives the filtered copy", () => {
+        const { app } = monorepo();
+        fs.writeFileSync(path.join(app, "index.js.map"), "map");
+        const { staged } = synthAsset({
+          path: app,
+          type: AssetType.ARCHIVE,
+          assetHashType: AssetHashType.OUTPUT,
+          exclude: ["*.map"],
+          bundler: new DereferenceBundler(),
+        });
+        const zip = readZip(staged);
+        expect(zip["config.json"].data).toBe('{"v":1}');
+        expect(zip["shared/index.js"].data).toBe("shared v1");
+        expect(zip["index.js.map"]).toBeUndefined();
       });
-      const zip = readZip(staged);
-      expect(zip["config.json"].data).toBe('{"v":1}');
-      expect(zip["shared/index.js"].data).toBe("shared v1");
-      expect(zip["index.js.map"]).toBeUndefined();
-    });
 
-    test("an absolute escaping link survives the filtered copy", () => {
-      const { base } = monorepo();
-      const app2 = path.join(base, "app2");
-      writeTree(app2, {
-        "index.js": "app2",
-        "index.js.map": "map",
-        shared: { link: path.join(base, "shared") },
+      test("an absolute escaping link survives the filtered copy", () => {
+        const { base } = monorepo();
+        const app2 = path.join(base, "app2");
+        writeTree(app2, {
+          "index.js": "app2",
+          "index.js.map": "map",
+          shared: { link: path.join(base, "shared"), type: "dir" },
+        });
+        const { staged } = synthAsset({
+          path: app2,
+          type: AssetType.ARCHIVE,
+          assetHashType: AssetHashType.OUTPUT,
+          exclude: ["*.map"],
+          bundler: new DereferenceBundler(),
+        });
+        const zip = readZip(staged);
+        expect(zip["shared/index.js"].data).toBe("shared v1");
+        expect(zip["index.js.map"]).toBeUndefined();
       });
-      const { staged } = synthAsset({
-        path: app2,
-        type: AssetType.ARCHIVE,
-        assetHashType: AssetHashType.OUTPUT,
-        exclude: ["*.map"],
-        bundler: new DereferenceBundler(),
-      });
-      const zip = readZip(staged);
-      expect(zip["shared/index.js"].data).toBe("shared v1");
-      expect(zip["index.js.map"]).toBeUndefined();
-    });
-  });
+    },
+  );
 
   // (h)
-  describe("ARCHIVE contents", () => {
+  describeIfSymlinks("ARCHIVE contents", () => {
     test("EXTERNAL: external targets are regular entries, internal links stay symlink entries", () => {
       const { app } = monorepo();
       const { staged } = synthAsset({
@@ -478,19 +503,25 @@ describe("DereferenceBundler", () => {
       expect(zip["shared/lib/deep.js"].data).toBe("deep");
     });
 
-    test("preserves the executable bit of dereferenced files", () => {
-      const { base, app } = monorepo();
-      writeTree(base, { "tools/run.sh": "#!/bin/sh\n" });
-      fs.chmodSync(path.join(base, "tools/run.sh"), 0o755);
-      fs.symlinkSync("../tools/run.sh", path.join(app, "run.sh"));
-      const out = bundleDirect(app);
-      expect(fs.statSync(path.join(out, "run.sh")).mode & 0o777).toBe(0o755);
-    });
+    testIfSymlinksAndPosix(
+      "preserves the executable bit of dereferenced files",
+      () => {
+        const { base, app } = monorepo();
+        writeTree(base, { "tools/run.sh": "#!/bin/sh\n" });
+        fs.chmodSync(path.join(base, "tools/run.sh"), 0o755);
+        symlink("../tools/run.sh", path.join(app, "run.sh"), "file");
+        const out = bundleDirect(app);
+        expect(fs.statSync(path.join(out, "run.sh")).mode & 0o777).toBe(0o755);
+      },
+    );
   });
 
-  test("a file source is copied through as a file result", () => {
+  testIfSymlinks("a file source is copied through as a file result", () => {
     const base = tmpDir();
-    writeTree(base, { "real.txt": "hi", "link.txt": { link: "real.txt" } });
+    writeTree(base, {
+      "real.txt": "hi",
+      "link.txt": { link: "real.txt", type: "file" },
+    });
     const outputDir = tmpDir();
     const result = new DereferenceBundler().bundle({
       source: path.join(base, "link.txt"),
@@ -499,5 +530,163 @@ describe("DereferenceBundler", () => {
     expect(result.outputType).toBe(BundleOutputType.FILE);
     expect(result.path).toBe(path.join(outputDir, "link.txt"));
     expect(fs.lstatSync(result.path!).isFile()).toBe(true);
+  });
+});
+
+/**
+ * A pnpm-style tree inside the source: top-level packages and their
+ * dependencies are directory links into `.pnpm/`. `a@1`'s link to `b` points
+ * at a sibling the sorted walk has not copied yet.
+ */
+function pnpmTree(): string {
+  const base = tmpDir();
+  writeTree(base, {
+    "app/index.js": "app",
+    "app/node_modules/.pnpm/a@1/node_modules/a/index.js": "a",
+    "app/node_modules/.pnpm/a@1/node_modules/b": {
+      link: "../../b@1/node_modules/b",
+      type: "dir",
+    },
+    "app/node_modules/.pnpm/b@1/node_modules/b/index.js": "b",
+    "app/node_modules/a": { link: ".pnpm/a@1/node_modules/a", type: "dir" },
+  });
+  return path.join(base, "app");
+}
+
+// The module object itself: `import * as` yields a getter-only copy that
+// jest cannot spy on, while the code under test reads through to this one.
+import nodeFs = require("fs");
+
+const B_LINK = "node_modules/.pnpm/a@1/node_modules/b";
+
+function eperm(): Error {
+  const err: any = new Error("EPERM: operation not permitted, symlink");
+  err.code = "EPERM";
+  return err;
+}
+
+/** Run `fn` with `process.platform` reporting `platform`. */
+function onPlatform<T>(platform: NodeJS.Platform, fn: () => T): T {
+  const original = process.platform;
+  Object.defineProperty(process, "platform", { value: platform });
+  try {
+    return fn();
+  } finally {
+    Object.defineProperty(process, "platform", { value: original });
+  }
+}
+
+describe("Windows link handling", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  testIfDirLinks(
+    "a pnpm-style tree keeps its directory links (EXTERNAL)",
+    () => {
+      const out = bundleDirect(pnpmTree());
+      for (const link of ["node_modules/a", B_LINK]) {
+        expect(fs.lstatSync(path.join(out, link)).isSymbolicLink()).toBe(true);
+        expect(fs.statSync(path.join(out, link)).isDirectory()).toBe(true);
+      }
+      expect(fs.readFileSync(path.join(out, B_LINK, "index.js"), "utf8")).toBe(
+        "b",
+      );
+    },
+  );
+
+  testIfDirLinks("a pnpm-style tree stages as a portable archive", () => {
+    const { staged } = synthAsset({
+      path: pnpmTree(),
+      type: AssetType.ARCHIVE,
+      assetHashType: AssetHashType.OUTPUT,
+      bundler: new DereferenceBundler(),
+    });
+    const zip = readZip(staged);
+    expect(zip["node_modules/a"]).toMatchObject({
+      kind: "symlink",
+      data: ".pnpm/a@1/node_modules/a",
+    });
+    expect(zip[B_LINK]).toMatchObject({
+      kind: "symlink",
+      data: "../../b@1/node_modules/b",
+    });
+  });
+
+  testIfDirLinks("a pnpm-style tree has no links under ALWAYS", () => {
+    const out = bundleDirect(
+      pnpmTree(),
+      new DereferenceBundler({ follow: SymlinkFollow.ALWAYS }),
+    );
+    expect(
+      Object.values(listTree(out)).some((v) => v.startsWith("link:")),
+    ).toBe(false);
+    expect(listTree(out)[`${B_LINK}/index.js`]).toBe("file:b");
+  });
+
+  testIfDirLinks("links are created with the target's type", () => {
+    const src = pnpmTree();
+    const spy = jest.spyOn(nodeFs, "symlinkSync");
+    bundleDirect(src);
+    // Stock Windows adds a junction fallback after each typed attempt.
+    const types = spy.mock.calls.map((c) => c[2]);
+    expect(types.filter((t) => t !== "junction")).toEqual(["dir", "dir"]);
+  });
+
+  testIfDirLinks("a directory link falls back to a junction on EPERM", () => {
+    const src = pnpmTree();
+    const out = tmpDir("bundler-dereference-direct-");
+    const real = nodeFs.symlinkSync;
+    const spy = jest
+      .spyOn(nodeFs, "symlinkSync")
+      .mockImplementation((target, p, type) => {
+        if (type !== "junction") {
+          throw eperm();
+        }
+        real(target, p, type);
+      });
+    onPlatform("win32", () =>
+      new DereferenceBundler().bundle({ source: src, outputDir: out }),
+    );
+    const junctions = spy.mock.calls.filter((c) => c[2] === "junction");
+    expect(junctions.map((c) => [c[0], c[1]])).toEqual([
+      [
+        path.join(out, "node_modules/.pnpm/b@1/node_modules/b"),
+        path.join(out, B_LINK),
+      ],
+      [
+        path.join(out, "node_modules/.pnpm/a@1/node_modules/a"),
+        path.join(out, "node_modules/a"),
+      ],
+    ]);
+    expect(fs.readFileSync(path.join(out, B_LINK, "index.js"), "utf8")).toBe(
+      "b",
+    );
+  });
+
+  testIfSymlinks("a file link on EPERM throws, naming the ways out", () => {
+    const base = tmpDir();
+    writeTree(base, {
+      "real.js": "x",
+      "link.js": { link: "real.js", type: "file" },
+    });
+    jest.spyOn(nodeFs, "symlinkSync").mockImplementation(() => {
+      throw eperm();
+    });
+    expect(() => onPlatform("win32", () => bundleDirect(base))).toThrow(
+      /cannot create the file symlink "link\.js" -> "real\.js".*Developer Mode.*SymlinkFollow\.ALWAYS/,
+    );
+  });
+
+  testIfSymlinks("EPERM off Windows is rethrown as is", () => {
+    const base = tmpDir();
+    writeTree(base, {
+      "real.js": "x",
+      "link.js": { link: "real.js", type: "file" },
+    });
+    jest.spyOn(nodeFs, "symlinkSync").mockImplementation(() => {
+      throw eperm();
+    });
+    expect(() => onPlatform("linux", () => bundleDirect(base))).toThrow(
+      /^EPERM/,
+    );
   });
 });
