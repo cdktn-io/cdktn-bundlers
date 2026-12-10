@@ -42,11 +42,14 @@ These are compared against aws-cdk-lib v2.186.0 `core/lib/fs/copy.ts` and
   rewrites an absolute internal link, a relative one whose text climbs above
   the root, or a link inside dereferenced content that points back into the
   source, as a relative link, so it stays valid inside the artifact.
-- **Dangling links and excluded link targets.** CDK silently keeps a dangling
-  link under `EXTERNAL` (including one meant for the deploy target, such as
-  `/opt/...`), fails with a bare `ENOENT` under `ALWAYS`, and keeps a link
-  whose target it excluded. This bundler throws a named error in each case,
-  so a dangling link can be excluded but not shipped.
+- **Dangling links and excluded link targets.** CDK silently keeps any
+  dangling link under `EXTERNAL`, fails with a bare `ENOENT` under `ALWAYS`,
+  and keeps a link whose target it excluded. Under `EXTERNAL` this bundler
+  matches CDK for a dangling POSIX absolute link (`/opt/...`, meant for the
+  deploy target): it is kept as written, except on Windows, where Node cannot
+  write that text. Every other case is a named error: a dangling relative
+  link, any dangling link under `ALWAYS`, and a kept link whose target was
+  excluded.
 - **Cycles.** CDK has no cycle detection. An `ALWAYS` copy of a link to an
   ancestor recurses until the filesystem fails. This bundler throws an error
   that names the chain.

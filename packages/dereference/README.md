@@ -110,13 +110,25 @@ matches a linked `node_modules`. A strategy that sets
 
 Other rules:
 
-- **Dangling links are errors.** The message names the link and its target.
-  To ship without the link, exclude it with `ignoreStrategy`. Excluded entries
-  are skipped before they are resolved. An absolute link meant to resolve only
-  on the deploy target (`/opt/...` for a Lambda layer) dangles on the build
-  machine, so it can be excluded but not shipped through this bundler. A link whose target is removed by the
-  asset's own `exclude` dangles in the filtered input core hands the bundler,
-  and fails the same way.
+- **Dangling links are errors**, with one exception below. The message names
+  the link and its target. To ship without the link, exclude it with
+  `ignoreStrategy`. Excluded entries are skipped before they are resolved. A
+  link whose target is removed by the asset's own `exclude` dangles in the
+  filtered input core hands the bundler, and fails the same way.
+- **A dangling POSIX absolute link is kept under `EXTERNAL`.** A link such as
+  `layer -> /opt/nodejs/lib`, meant to resolve only on the deploy target (a
+  Lambda layer), is kept exactly as written when its target does not exist on
+  the build machine, as core does without a bundler and AWS CDK does under
+  `EXTERNAL`. Core stages and hashes it as written for `DIRECTORY` and
+  `ARCHIVE`, with `canonicalAssetHashes` on or off. The trade-off: a mistyped
+  absolute link now ships silently instead of failing the build. Only a
+  single-`/` path counts (not a drive-letter or UNC path), and only the link
+  itself: a relative link that leads to it still dangles and is an error.
+  `ALWAYS` still throws, since it has no target to copy. On Windows it also
+  throws: Node writes an absolute link text there as a drive path
+  (`\\?\C:\opt\...`), which would no longer mean `/opt` on the deploy target.
+  If the target does exist on the build machine, the link is handled like any
+  other (dereferenced when it lies outside the source).
 - **A kept link whose target is not in the output is an error.** Under
   `EXTERNAL`, if `ignoreStrategy` excludes the target of an internal link (or
   the target is a socket or FIFO, which is never copied), the bundler throws.
@@ -153,6 +165,9 @@ Developer Mode or an elevated shell. Without either:
   The bundler throws an error that names the two ways out: enable Developer
   Mode, or use `SymlinkFollow.ALWAYS`, which copies every target and creates
   no links.
+
+A dangling `/opt/...` link is an error on Windows even under `EXTERNAL` (see
+[Behavior](#behavior)); exclude it, or build on Linux or macOS.
 
 ### Hash stability for trees without external links
 
