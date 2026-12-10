@@ -37,6 +37,9 @@ conventional-commit PR titles (enforced by the `Validate PR title` check):
 1. Merging a PR that touches `packages/<name>` makes release-please open (or
    update) a release PR for that package, with the version bump and
    `CHANGELOG.md`.
+   Below 1.0.0, `fix` and `feat` bump the patch and a breaking change bumps
+   the minor, so a `^0.x.y` range keeps receiving features. Changes only
+   under `src/__tests__` do not release.
 2. Merging the release PR tags `bundler-<name>-v<version>`, creates the
    GitHub release, and runs the publish jobs. A second `team-cdk-terrain`
    member approves them.

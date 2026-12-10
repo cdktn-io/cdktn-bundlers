@@ -72,7 +72,9 @@ once the package has tests; the root runs it if present.
 
 Register the package with release-please in the same PR:
 
-- `release-please-config.json`: add `"packages/docker-bind": {}` to `packages`.
+- `release-please-config.json`: add the package to `packages`, with its tests
+  excluded so a test-only change does not open a release PR:
+  `"packages/docker-bind": { "exclude-paths": ["packages/docker-bind/src/__tests__"] }`.
 - `.release-please-manifest.json`: add `"packages/docker-bind": "0.0.0"`.
 
 A package missing from either file is never released. Never bump `version`
