@@ -20,6 +20,7 @@ import {
   cleanupTmpDirs,
   Entry,
   listTree,
+  readLink,
   readZip,
   synthAsset,
   symlink,
@@ -206,7 +207,7 @@ describe("DereferenceBundler", () => {
         assetHashType: AssetHashType.OUTPUT,
         bundler: new DereferenceBundler(),
       });
-      expect(fs.readlinkSync(path.join(staged, "lib/abs.js"))).toBe("util.js");
+      expect(readLink(path.join(staged, "lib/abs.js"))).toBe("util.js");
       expect(fs.readFileSync(path.join(staged, "lib/abs.js"), "utf8")).toBe(
         "util",
       );
@@ -220,8 +221,8 @@ describe("DereferenceBundler", () => {
         "app/sub/r": { link: "../../app/lib/u.js", type: "file" },
       });
       const out = bundleDirect(path.join(base, "app"));
-      expect(fs.readlinkSync(path.join(out, "q"))).toBe("lib");
-      expect(fs.readlinkSync(path.join(out, "sub/r"))).toBe("../lib/u.js");
+      expect(readLink(path.join(out, "q"))).toBe("lib");
+      expect(readLink(path.join(out, "sub/r"))).toBe("../lib/u.js");
       expect(fs.readFileSync(path.join(out, "sub/r"), "utf8")).toBe("u");
     });
 
@@ -231,7 +232,7 @@ describe("DereferenceBundler", () => {
       // to shared/, which lands at app-output/shared/).
       symlink("../app/lib", path.join(base, "shared/back"), "dir");
       const out = bundleDirect(app);
-      expect(fs.readlinkSync(path.join(out, "shared/back"))).toBe("../lib");
+      expect(readLink(path.join(out, "shared/back"))).toBe("../lib");
       expect(
         fs.readFileSync(path.join(out, "shared/back/util.js"), "utf8"),
       ).toBe("util");
@@ -261,9 +262,7 @@ describe("DereferenceBundler", () => {
         "a/file": "x",
         "a/link": { link: "../", type: "dir" },
       });
-      expect(fs.readlinkSync(path.join(bundleDirect(base), "a/link"))).toBe(
-        "../",
-      );
+      expect(readLink(path.join(bundleDirect(base), "a/link"))).toBe("../");
     });
 
     test("an external link to a directory containing the source throws under EXTERNAL", () => {
@@ -375,8 +374,8 @@ describe("DereferenceBundler", () => {
 
     testIfSymlinksAndPosix("is kept as written under EXTERNAL, in the root and in dereferenced content", () => {
       const out = bundleDirect(layerTree().app);
-      expect(fs.readlinkSync(path.join(out, "layer"))).toBe(LAYER);
-      expect(fs.readlinkSync(path.join(out, "shared/layer"))).toBe(LAYER);
+      expect(readLink(path.join(out, "layer"))).toBe(LAYER);
+      expect(readLink(path.join(out, "shared/layer"))).toBe(LAYER);
       expect(fs.readFileSync(path.join(out, "shared/index.js"), "utf8")).toBe(
         "shared v1",
       );
@@ -387,7 +386,7 @@ describe("DereferenceBundler", () => {
       writeTree(base, { "index.js": "x" });
       const text = path.join(base, "index.js", "sub");
       symlink(text, path.join(base, "l"), "file");
-      expect(fs.readlinkSync(path.join(bundleDirect(base), "l"))).toBe(text);
+      expect(readLink(path.join(bundleDirect(base), "l"))).toBe(text);
     });
 
     testIfSymlinksAndPosix("throws under ALWAYS, pointing at EXTERNAL", () => {
@@ -444,7 +443,7 @@ describe("DereferenceBundler", () => {
               data: LAYER,
             });
           } else {
-            expect(fs.readlinkSync(path.join(first.staged, entry))).toBe(LAYER);
+            expect(readLink(path.join(first.staged, entry))).toBe(LAYER);
           }
         }
       },
@@ -491,6 +490,46 @@ describe("DereferenceBundler", () => {
     });
   });
 
+  /** `ext/back` leads from dereferenced content back into `app/lib`. */
+  function backLinkTree(): string {
+    const base = tmpDir();
+    writeTree(base, {
+      "ext/x.js": "x",
+      "ext/back": { link: "../app/lib", type: "dir" },
+      "app/lib/u.js": "u",
+      "app/lib/u.test.js": "t",
+      "app/e": { link: "../ext", type: "dir" },
+    });
+    return path.join(base, "app");
+  }
+
+  function stageExcluding(follow: SymlinkFollow, exclude: string[]) {
+    return synthAsset({
+      path: backLinkTree(),
+      type: AssetType.DIRECTORY,
+      assetHashType: AssetHashType.OUTPUT,
+      exclude,
+      bundler: new DereferenceBundler({ follow }),
+    }).staged;
+  }
+
+  // Junction fixtures pass here too; the tests in the next block assert the
+  // relative text of a link, which a junction does not keep.
+  describeIfDirLinks("a back-link into an asset with an exclude", () => {
+    test("a back-link from dereferenced content copies the filtered source (ALWAYS)", () => {
+      expect(
+        listTree(stageExcluding(SymlinkFollow.ALWAYS, ["*.test.js"])),
+      ).toEqual({
+        e: "dir",
+        "e/back": "dir",
+        "e/back/u.js": "file:u",
+        "e/x.js": "file:x",
+        lib: "dir",
+        "lib/u.js": "file:u",
+      });
+    });
+  });
+
   describeIfSymlinks(
     "asset-level exclude (core filters the bundler input)",
     () => {
@@ -532,48 +571,12 @@ describe("DereferenceBundler", () => {
         expect(zip["index.js.map"]).toBeUndefined();
       });
 
-      /** `ext/back` leads from dereferenced content back into `app/lib`. */
-      function backLinkTree(): string {
-        const base = tmpDir();
-        writeTree(base, {
-          "ext/x.js": "x",
-          "ext/back": { link: "../app/lib", type: "dir" },
-          "app/lib/u.js": "u",
-          "app/lib/u.test.js": "t",
-          "app/e": { link: "../ext", type: "dir" },
-        });
-        return path.join(base, "app");
-      }
-
-      function stageExcluding(follow: SymlinkFollow, exclude: string[]) {
-        return synthAsset({
-          path: backLinkTree(),
-          type: AssetType.DIRECTORY,
-          assetHashType: AssetHashType.OUTPUT,
-          exclude,
-          bundler: new DereferenceBundler({ follow }),
-        }).staged;
-      }
-
       test("a back-link from dereferenced content stays a link into the filtered source (EXTERNAL)", () => {
         expect(
           listTree(stageExcluding(SymlinkFollow.EXTERNAL, ["*.test.js"])),
         ).toEqual({
           e: "dir",
           "e/back": "link:../lib",
-          "e/x.js": "file:x",
-          lib: "dir",
-          "lib/u.js": "file:u",
-        });
-      });
-
-      test("a back-link from dereferenced content copies the filtered source (ALWAYS)", () => {
-        expect(
-          listTree(stageExcluding(SymlinkFollow.ALWAYS, ["*.test.js"])),
-        ).toEqual({
-          e: "dir",
-          "e/back": "dir",
-          "e/back/u.js": "file:u",
           "e/x.js": "file:x",
           lib: "dir",
           "lib/u.js": "file:u",

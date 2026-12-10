@@ -73,6 +73,15 @@ export function symlink(target: string, linkPath: string, type: LinkType) {
   }
 }
 
+/**
+ * `readlinkSync` with Windows separators shown as `/`: Node stores a link's
+ * text there `\`-separated, so fixtures can assert one spelling everywhere.
+ */
+export function readLink(linkPath: string): string {
+  const text = fs.readlinkSync(linkPath);
+  return process.platform === "win32" ? text.split("\\").join("/") : text;
+}
+
 export interface SynthResult {
   readonly assetHash: string;
   /** Absolute path of the staged artifact (directory or archive.zip). */
@@ -175,7 +184,7 @@ export function listTree(root: string): Record<string, string> {
       const rel = prefix ? `${prefix}/${name}` : name;
       const st = fs.lstatSync(full);
       if (st.isSymbolicLink()) {
-        out[rel] = `link:${fs.readlinkSync(full)}`;
+        out[rel] = `link:${readLink(full)}`;
       } else if (st.isDirectory()) {
         out[rel] = "dir";
         walk(full, rel);
