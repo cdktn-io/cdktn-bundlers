@@ -343,6 +343,98 @@ describe("DereferenceBundler", () => {
     });
   });
 
+  // Gated on POSIX: Windows cannot store `/opt/...` as a link's text.
+  describe("a dangling POSIX absolute link (deploy-target path)", () => {
+    const LAYER = "/opt/cdktn-bundler-dereference-missing/lib";
+
+    beforeAll(() => expect(fs.existsSync(LAYER)).toBe(false));
+
+    /** `app/layer` and `shared/layer` (behind `app/shared`) dangle. */
+    function layerTree(): { base: string; app: string } {
+      const { base, app } = monorepo();
+      symlink(LAYER, path.join(app, "layer"), "file");
+      symlink(LAYER, path.join(base, "shared/layer"), "file");
+      return { base, app };
+    }
+
+    testIfSymlinksAndPosix("is kept as written under EXTERNAL, in the root and in dereferenced content", () => {
+      const out = bundleDirect(layerTree().app);
+      expect(fs.readlinkSync(path.join(out, "layer"))).toBe(LAYER);
+      expect(fs.readlinkSync(path.join(out, "shared/layer"))).toBe(LAYER);
+      expect(fs.readFileSync(path.join(out, "shared/index.js"), "utf8")).toBe(
+        "shared v1",
+      );
+    });
+
+    testIfSymlinksAndPosix("is kept when a path segment is a file (ENOTDIR)", () => {
+      const base = tmpDir();
+      writeTree(base, { "index.js": "x" });
+      const text = path.join(base, "index.js", "sub");
+      symlink(text, path.join(base, "l"), "file");
+      expect(fs.readlinkSync(path.join(bundleDirect(base), "l"))).toBe(text);
+    });
+
+    testIfSymlinksAndPosix("throws under ALWAYS, pointing at EXTERNAL", () => {
+      const { app } = layerTree();
+      expect(() =>
+        bundleDirect(
+          app,
+          new DereferenceBundler({ follow: SymlinkFollow.ALWAYS }),
+        ),
+      ).toThrow(
+        /dangling symlink "layer" -> "\/opt\/cdktn-bundler-dereference-missing\/lib".*SymlinkFollow\.EXTERNAL keeps a dangling absolute link as written/,
+      );
+    });
+
+    testIfSymlinksAndPosix("throws on Windows, where the text cannot be kept", () => {
+      const { app } = layerTree();
+      expect(() => onPlatform("win32", () => bundleDirect(app))).toThrow(
+        /dangling symlink "layer" -> "\/opt\/.*On Windows an absolute link cannot be kept as written/,
+      );
+    });
+
+    testIfSymlinksAndPosix("a relative link to it still throws as dangling (EXTERNAL)", () => {
+      const { app } = layerTree();
+      symlink("layer", path.join(app, "via"), "file");
+      expect(() => bundleDirect(app)).toThrow(
+        'DereferenceBundler: dangling symlink "via" -> "layer"',
+      );
+    });
+
+    const cells: Array<[string, boolean, AssetType]> = [
+      ["canonical, DIRECTORY", true, AssetType.DIRECTORY],
+      ["canonical, ARCHIVE", true, AssetType.ARCHIVE],
+      ["legacy, DIRECTORY", false, AssetType.DIRECTORY],
+      ["legacy, ARCHIVE", false, AssetType.ARCHIVE],
+    ];
+
+    testIfSymlinksAndPosix.each(cells)(
+      "%s: core stages it verbatim with a stable hash",
+      (_label, canonical, type) => {
+        const { app } = layerTree();
+        const config = {
+          path: app,
+          type,
+          assetHashType: AssetHashType.OUTPUT,
+          bundler: new DereferenceBundler(),
+        };
+        const first = synthAsset(config, canonical);
+        const second = synthAsset(config, canonical);
+        expect(second.assetHash).toEqual(first.assetHash);
+        for (const entry of ["layer", "shared/layer"]) {
+          if (type === AssetType.ARCHIVE) {
+            expect(readZip(first.staged)[entry]).toMatchObject({
+              kind: "symlink",
+              data: LAYER,
+            });
+          } else {
+            expect(fs.readlinkSync(path.join(first.staged, entry))).toBe(LAYER);
+          }
+        }
+      },
+    );
+  });
+
   describeIfSymlinks("ignoreStrategy", () => {
     test("filters the output, matching dereferenced content under the link's path", () => {
       const { base, app } = monorepo();

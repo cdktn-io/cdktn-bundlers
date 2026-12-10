@@ -26,11 +26,14 @@ export enum SymlinkFollow {
    * is kept when it resolves in the output, otherwise it is rewritten as a
    * relative link (an absolute link, a link whose text climbs above the root,
    * or a link in dereferenced content that points back into the source).
+   * A POSIX absolute link whose target does not exist on the build machine
+   * (`/opt/...`) is kept as written, for the deploy target to resolve.
    */
   EXTERNAL = "external",
 
   /**
-   * Dereference every link: the output contains no symlinks at all.
+   * Dereference every link: the output contains no symlinks at all. Every
+   * target must exist on the build machine.
    */
   ALWAYS = "always",
 }
@@ -53,7 +56,8 @@ export interface DereferenceBundlerProps {
    * through a dereferenced link is matched under the link's own path
    * (`shared/node_modules`, not the target's real path). An excluded link is
    * skipped before it is resolved, so excluding a dangling link avoids the
-   * dangling-link error.
+   * dangling-link error (or, for a dangling `/opt/...` link kept under
+   * `SymlinkFollow.EXTERNAL`, leaves it out of the output).
    *
    * A link is first queried as a link (`isDirectory: false`, as core's
    * `lstat`-based walkers do). When it is about to be dereferenced into a
@@ -108,8 +112,12 @@ interface ChainEntry {
  * Behavior:
  *
  * - A link whose target cannot be resolved on the build machine (dangling)
- *   is an error naming the link, unless `ignoreStrategy` excludes it. That
- *   includes an absolute link meant for the deploy target, such as `/opt/...`.
+ *   is an error naming the link, unless `ignoreStrategy` excludes it. The
+ *   exception: under `EXTERNAL`, a dangling POSIX absolute link (`/opt/...`,
+ *   such as a Lambda layer path that exists only on the deploy target) is
+ *   kept exactly as written, as core and AWS CDK do. A mistyped absolute link
+ *   therefore ships silently. `ALWAYS` still throws for it, and so does
+ *   Windows, where Node cannot write that link text.
  * - A link kept under `EXTERNAL` whose target is not in the output (excluded
  *   by `ignoreStrategy`) is an error naming the link and the target.
  * - A link in dereferenced content that leads back into the asset source is
@@ -292,12 +300,20 @@ class TreeCopier {
     chain: ChainEntry[],
   ): void {
     const linkText = fs.readlinkSync(linkPath);
+    if (this.keepsDanglingAbsolute(linkPath, linkText)) {
+      // Not recorded in keptLinks: its target is meant to exist only on the
+      // deploy target. Typed "file" as core types a dangling link.
+      fs.symlinkSync(linkText, destPath, "file");
+      preserveLinkMode(destPath, linkStat);
+      return;
+    }
     const real = this.intoFilteredSource(
       resolveOrThrow(
         linkPath,
         relPath,
         `symlink "${relPath}" -> "${linkText}"`,
         chain,
+        this.danglingAbsoluteHint(linkText),
       ),
       relPath,
       linkText,
@@ -329,6 +345,47 @@ class TreeCopier {
       fs.copyFileSync(real, destPath);
     }
     // A link to a socket, FIFO or device is skipped like the entry itself.
+  }
+
+  /**
+   * Whether a link is a POSIX absolute link (`/opt/...`) that dangles on the
+   * build machine and is kept verbatim under `EXTERNAL`, as core and CDK do.
+   * Not on Windows: Node writes an absolute link text there as a drive path.
+   */
+  private keepsDanglingAbsolute(linkPath: string, linkText: string): boolean {
+    if (
+      this.follow !== SymlinkFollow.EXTERNAL ||
+      process.platform === "win32" ||
+      !isPortableAbsolute(linkText)
+    ) {
+      return false;
+    }
+    try {
+      fs.realpathSync(linkPath);
+      return false;
+    } catch (e: any) {
+      return e?.code === "ENOENT" || e?.code === "ENOTDIR";
+    }
+  }
+
+  /** Why a dangling POSIX absolute link was not kept, for the error. */
+  private danglingAbsoluteHint(linkText: string): string {
+    if (!isPortableAbsolute(linkText)) {
+      return "";
+    }
+    if (this.follow === SymlinkFollow.ALWAYS) {
+      return (
+        ` SymlinkFollow.ALWAYS needs every target on the build machine; ` +
+        `SymlinkFollow.EXTERNAL keeps a dangling absolute link as written.`
+      );
+    }
+    if (process.platform === "win32") {
+      return (
+        ` On Windows an absolute link cannot be kept as written (Node stores ` +
+        `it as a drive path); exclude it, or build on Linux or macOS.`
+      );
+    }
+    return "";
   }
 
   /**
@@ -458,6 +515,7 @@ function resolveOrThrow(
   relPath: string,
   what: string,
   chain?: ChainEntry[],
+  hint = "",
 ): string {
   try {
     return fs.realpathSync(p);
@@ -470,7 +528,7 @@ function resolveOrThrow(
         `DereferenceBundler: dangling ${what}: its target does not exist${via}. ` +
           `Remove the link or exclude "${relPath}" with ignoreStrategy. If ` +
           `the asset's own exclude/ignoreStrategy removes the target, exclude ` +
-          `the link there too or stop excluding the target.`,
+          `the link there too or stop excluding the target.${hint}`,
       );
     }
     if (e?.code === "ELOOP") {
@@ -501,6 +559,17 @@ function lexicalWalkStaysInRoot(relPath: string, linkText: string): boolean {
     }
   }
   return true;
+}
+
+const WINDOWS_ROOTED = /^(?:[A-Za-z]:\/|\/\/)/;
+
+/**
+ * Whether link text is a POSIX absolute path (one leading `/`, not a drive
+ * letter or UNC path), matching core's `isPortableAbsolute`.
+ */
+function isPortableAbsolute(linkText: string): boolean {
+  const normalized = linkText.split("\\").join("/");
+  return normalized.startsWith("/") && !WINDOWS_ROOTED.test(normalized);
 }
 
 function toSlash(p: string): string {
