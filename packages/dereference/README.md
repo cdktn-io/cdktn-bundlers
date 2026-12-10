@@ -169,6 +169,10 @@ Developer Mode or an elevated shell. Without either:
 A dangling `/opt/...` link is an error on Windows even under `EXTERNAL` (see
 [Behavior](#behavior)); exclude it, or build on Linux or macOS.
 
+Node stores a link's text `\`-separated on Windows, and a kept link is written
+that way. Error messages show link text with `/`, as core's do; core's hash and
+archive record it with `/` too.
+
 ### Hash stability for trees without external links
 
 When the source has no external links, the bundler output is the tree core

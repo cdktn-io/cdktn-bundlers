@@ -319,6 +319,22 @@ describe("DereferenceBundler", () => {
       },
     );
 
+    test.each<[NodeJS.Platform, string]>([
+      ["win32", "../nope.js"],
+      ["linux", "..\\nope.js"],
+    ])(
+      "show the link text with `/` on Windows only (%s)",
+      (platform, shown) => {
+        const base = tmpDir();
+        writeTree(base, {
+          "missing.js": { link: "..\\nope.js", type: "file" },
+        });
+        expect(() => onPlatform(platform, () => bundleDirect(base))).toThrow(
+          `dangling symlink "missing.js" -> "${shown}"`,
+        );
+      },
+    );
+
     test("inside dereferenced content name the chain that reached them", () => {
       const { base, app } = monorepo();
       symlink("../gone", path.join(base, "shared/lib/dead"), "dir");

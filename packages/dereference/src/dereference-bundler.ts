@@ -196,6 +196,7 @@ export class DereferenceBundler implements IAssetBundler {
 interface KeptLink {
   readonly destPath: string;
   readonly relPath: string;
+  /** Link text as messages show it (see `displayLinkText`). */
   readonly linkText: string;
   /** `/`-separated path of the real target relative to the source root. */
   readonly target: string;
@@ -300,6 +301,7 @@ class TreeCopier {
     chain: ChainEntry[],
   ): void {
     const linkText = fs.readlinkSync(linkPath);
+    const shown = displayLinkText(linkText);
     if (this.keepsDanglingAbsolute(linkPath, linkText)) {
       // Not recorded in keptLinks: its target is meant to exist only on the
       // deploy target. Typed "file" as core types a dangling link.
@@ -311,12 +313,12 @@ class TreeCopier {
       resolveOrThrow(
         linkPath,
         relPath,
-        `symlink "${relPath}" -> "${linkText}"`,
+        `symlink "${relPath}" -> "${shown}"`,
         chain,
         this.danglingAbsoluteHint(linkText),
       ),
       relPath,
-      linkText,
+      shown,
     );
     const internal = isWithin(this.root, real);
     const targetStat = fs.statSync(real);
@@ -328,7 +330,7 @@ class TreeCopier {
       this.keptLinks.push({
         destPath,
         relPath,
-        linkText: text,
+        linkText: displayLinkText(text),
         target: toSlash(path.relative(this.root, real)),
       });
       return;
@@ -340,7 +342,7 @@ class TreeCopier {
       if (this.excludes(relPath, true) && !this.descendsExcluded) {
         return;
       }
-      this.descend(real, destPath, relPath, `${relPath} -> ${linkText}`, chain);
+      this.descend(real, destPath, relPath, `${relPath} -> ${shown}`, chain);
     } else if (targetStat.isFile()) {
       fs.copyFileSync(real, destPath);
     }
@@ -411,7 +413,7 @@ class TreeCopier {
       }
       throw new Error(
         `DereferenceBundler: cannot create the file symlink "${relPath}" -> ` +
-          `"${linkText}": ${e.message}. On Windows a file symlink needs ` +
+          `"${displayLinkText(linkText)}": ${e.message}. On Windows a file symlink needs ` +
           `Developer Mode or an elevated shell (directory links fall back to ` +
           `junctions). Enable Developer Mode, or use SymlinkFollow.ALWAYS to ` +
           `copy link targets instead of linking them.`,
@@ -426,7 +428,7 @@ class TreeCopier {
   private intoFilteredSource(
     real: string,
     relPath: string,
-    linkText: string,
+    shownLinkText: string,
   ): string {
     if (
       this.originalRoot === this.root ||
@@ -439,7 +441,7 @@ class TreeCopier {
     const mapped = path.join(this.root, inSource);
     if (!fs.existsSync(mapped)) {
       throw new Error(
-        `DereferenceBundler: the symlink "${relPath}" -> "${linkText}" leads ` +
+        `DereferenceBundler: the symlink "${relPath}" -> "${shownLinkText}" leads ` +
           `back into the asset source at "${toSlash(inSource) || "."}", which ` +
           `the asset's exclude/ignoreStrategy removed. Exclude "${relPath}" ` +
           `with the bundler's ignoreStrategy, or stop excluding the target.`,
@@ -570,6 +572,16 @@ const WINDOWS_ROOTED = /^(?:[A-Za-z]:\/|\/\/)/;
 function isPortableAbsolute(linkText: string): boolean {
   const normalized = linkText.split("\\").join("/");
   return normalized.startsWith("/") && !WINDOWS_ROOTED.test(normalized);
+}
+
+/**
+ * Link text as messages show it: `/`-separated on Windows, as core's errors
+ * show it; elsewhere verbatim, since `\` is an ordinary filename character.
+ */
+function displayLinkText(linkText: string): string {
+  return process.platform === "win32"
+    ? linkText.split("\\").join("/")
+    : linkText;
 }
 
 function toSlash(p: string): string {
