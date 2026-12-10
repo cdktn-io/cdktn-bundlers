@@ -54,9 +54,16 @@ export const describeIfDirLinks = canLinkDirectories ? describe : describe.skip;
 export const testIfSymlinksAndPosix =
   canCreateSymlinks && hasPosixPermissions ? test : test.skip;
 
-/** Whether `mkfifo` can make a FIFO here (POSIX hosts). */
+/**
+ * Whether `mkfifo` makes a FIFO that Node sees as one. Git for Windows ships
+ * an MSYS `mkfifo` whose result Node cannot resolve as a FIFO.
+ */
 export const canMakeFifos: boolean = probe((dir) => {
-  execFileSync("mkfifo", [path.join(dir, "fifo")], { stdio: "ignore" });
+  const fifo = path.join(dir, "fifo");
+  execFileSync("mkfifo", [fifo], { stdio: "ignore" });
+  if (!fs.lstatSync(fifo).isFIFO()) {
+    throw new Error("not a FIFO");
+  }
 });
 
 export const describeIfFifos =
