@@ -5,8 +5,13 @@
   "include-component-in-tag": true,
   "initial-version": "0.1.0",
   "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
   "packages": {
-    "packages/docker": {},
-    "packages/local": {}
+    "packages/docker": {
+      "exclude-paths": ["packages/docker/src/__tests__"]
+    },
+    "packages/local": {
+      "exclude-paths": ["packages/local/src/__tests__"]
+    }
   }
 }
