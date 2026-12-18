@@ -2,7 +2,8 @@
 
 Asset bundler for [CDK Terrain](https://github.com/open-constructs/cdk-terrain)
 that replaces symlinks with the contents of their targets. Requires cdktn
-0.25.1 or later.
+0.25.1 or later. CI builds and tests this package against cdktn 0.25.2,
+matching the version used by the other bundler packages in this repo.
 
 cdktn core never follows symlinks. It recreates them when it hashes, copies and
 zips an asset. That is right for a link that resolves inside the asset, but a
