@@ -7,6 +7,9 @@
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
   "packages": {
+    "packages/dereference": {
+      "exclude-paths": ["packages/dereference/src/__tests__"]
+    },
     "packages/docker": {
       "exclude-paths": ["packages/docker/src/__tests__"]
     },
