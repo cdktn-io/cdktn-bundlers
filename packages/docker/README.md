@@ -69,6 +69,13 @@ adds bind mounts to the build container, and `volumesFrom` (`string[]`) adds
 helper containers. Under `VOLUME_COPY` the host paths must still be shareable
 with the docker daemon, and the `volumesFrom` containers must already exist.
 
+Each volume is passed as `--mount type=bind`, not the `-v` aws-cdk uses, so
+the host path must already exist (docker does not create it), a relative
+`hostPath` is resolved against the current directory rather than taken as a
+named volume, and no SELinux relabelling (`:z`) is applied. A volume that a
+`volumesFrom` container holds at `/asset-input` or `/asset-output` is
+silently overridden by the bundler's own mount.
+
 ```ts
 new DockerBundler({
   image: "node:22",
