@@ -128,6 +128,14 @@ export interface DockerRunOptions {
   readonly namedVolumes?: DockerNamedVolume[];
 
   /**
+   * Containers whose volumes are mounted into this container
+   * (`--volumes-from`).
+   *
+   * @default - no `--volumes-from`
+   */
+  readonly volumesFrom?: string[];
+
+  /**
    * The container network to attach to (`--network`).
    *
    * @default - the default docker network
@@ -297,6 +305,9 @@ export function runDockerImage(
   }
   for (const volume of options.namedVolumes ?? []) {
     args.push("--mount", namedVolumeSpec(volume));
+  }
+  for (const container of options.volumesFrom ?? []) {
+    args.push("--volumes-from", container);
   }
   if (options.network) {
     args.push("--network", options.network);
