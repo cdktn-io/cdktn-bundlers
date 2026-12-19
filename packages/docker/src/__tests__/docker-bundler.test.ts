@@ -1026,7 +1026,21 @@ describe("extra volumes and volumesFrom", () => {
     },
   );
 
-  test("allows a path nested under a bundler mount", () => {
+  test.each(["/asset-output/cache", "/asset-output/a/b/", "/x/../asset-output/y"])(
+    "rejects containerPath %s nested under the output, whose writes would bypass the collected output",
+    (containerPath) => {
+      expect(
+        () =>
+          new DockerBundler({
+            image: "alpine",
+            command: ["b"],
+            volumes: [{ hostPath: "/h", containerPath }],
+          }),
+      ).toThrow(/under \/asset-output/);
+    },
+  );
+
+  test("allows a path nested under the input mount", () => {
     expect(
       () =>
         new DockerBundler({
