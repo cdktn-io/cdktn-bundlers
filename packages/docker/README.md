@@ -78,8 +78,11 @@ new DockerBundler({
 });
 ```
 
-A `containerPath` of `/asset-input` or `/asset-output` throws at construction
-time, so an extra volume cannot shadow the source or the output. Both options
+A `containerPath` of `/asset-input` or `/asset-output`, or one under
+`/asset-output`, throws at construction time, so an extra volume cannot shadow
+the source or hide files from the output. A `containerPath` under
+`/asset-input` must already exist as a directory in the source, because the
+input is mounted read-only. Both options
 are part of the bundler key. A `hostPath` enters the key exactly as given,
 like `environment` values, so use stable paths if the key must match across
 machines. The contents behind a host path are not hashed.

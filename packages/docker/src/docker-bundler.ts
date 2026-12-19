@@ -166,9 +166,11 @@ export interface DockerBundlerProps {
    * only (not on the `VOLUME_COPY` helper containers). Under `VOLUME_COPY` the
    * host paths must still be shareable with the docker daemon.
    *
-   * A `containerPath` of `/asset-input` or `/asset-output` is rejected at
-   * construction time, so an extra volume can never shadow the source or the
-   * output.
+   * A `containerPath` of `/asset-input` or `/asset-output`, or one under
+   * `/asset-output`, is rejected at construction time, so an extra volume can
+   * never shadow the source or hide files from the output. A path under
+   * `/asset-input` must already exist as a directory in the source, because
+   * the input is mounted read-only.
    *
    * Part of `bundlerKey`: each entry's `hostPath` is used exactly as given
    * (not resolved), like `environment` values, so prefer stable, relative or
@@ -453,6 +455,14 @@ function assertExtraVolumes(
       throw new Error(
         `Invalid volume containerPath "${volume.containerPath}": ` +
           `${BUNDLING_INPUT_DIR} and ${BUNDLING_OUTPUT_DIR} are reserved for the bundler`,
+      );
+    }
+    // Writes into a nested mount land in its host path, not in the collected
+    // output, which would silently lose those files from the asset.
+    if (target.startsWith(`${BUNDLING_OUTPUT_DIR}/`)) {
+      throw new Error(
+        `Invalid volume containerPath "${volume.containerPath}": ` +
+          `a volume under ${BUNDLING_OUTPUT_DIR} would hide its files from the bundled output`,
       );
     }
   }
