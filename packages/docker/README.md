@@ -74,7 +74,9 @@ the host path must already exist (docker does not create it), a relative
 `hostPath` is resolved against the current directory rather than taken as a
 named volume, and no SELinux relabelling (`:z`) is applied. A volume that a
 `volumesFrom` container holds at `/asset-input` or `/asset-output` is
-silently overridden by the bundler's own mount.
+silently overridden by the bundler's own mount. A volume it holds under
+`/asset-output` is not checked or overridden: files the build writes there
+do not reach the bundled output.
 
 ```ts
 new DockerBundler({
@@ -85,9 +87,10 @@ new DockerBundler({
 });
 ```
 
-A `containerPath` of `/asset-input` or `/asset-output`, or one under
-`/asset-output`, throws at construction time, so an extra volume cannot shadow
-the source or hide files from the output. A `containerPath` under
+`hostPath` must be non-empty, and `containerPath` must be a non-empty
+absolute path. A `containerPath` of `/asset-input` or `/asset-output`, or one
+under `/asset-output`, throws at construction time, so an extra volume cannot
+shadow the source or hide files from the output. A `containerPath` under
 `/asset-input` must already exist as a directory in the source, because the
 input is mounted read-only. Both options
 are part of the bundler key. A `hostPath` enters the key exactly as given,
