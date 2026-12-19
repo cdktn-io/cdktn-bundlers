@@ -58,7 +58,31 @@ remaining elements go before `command` in the container arguments.
 
 The bundler key covers the image, command, file access mode, environment,
 entrypoint, working directory, platform, network, security option, user, output
-type, and helper image.
+type, helper image, `volumes` and `volumesFrom`.
+
+### Extra volumes
+
+`volumes` (`DockerVolume[]`: `hostPath`, `containerPath`, optional `readOnly`)
+adds bind mounts to the build container, and `volumesFrom` (`string[]`) adds
+`--volumes-from <container>` flags. Both work under `BIND_MOUNT` and
+`VOLUME_COPY` and apply to the build container only, not to the `VOLUME_COPY`
+helper containers. Under `VOLUME_COPY` the host paths must still be shareable
+with the docker daemon, and the `volumesFrom` containers must already exist.
+
+```ts
+new DockerBundler({
+  image: "node:22",
+  command: ["sh", "-c", "npm ci && npm run build && cp -r dist/. /asset-output"],
+  volumes: [{ hostPath: "/var/cache/npm", containerPath: "/root/.npm" }],
+  volumesFrom: ["build-tools"],
+});
+```
+
+A `containerPath` of `/asset-input` or `/asset-output` throws at construction
+time, so an extra volume cannot shadow the source or the output. Both options
+are part of the bundler key. A `hostPath` enters the key exactly as given,
+like `environment` values, so use stable paths if the key must match across
+machines. The contents behind a host path are not hashed.
 
 ### Host paths
 

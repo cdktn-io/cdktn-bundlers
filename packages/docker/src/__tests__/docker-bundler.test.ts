@@ -939,3 +939,134 @@ describe("named volume mounts", () => {
     );
   });
 });
+
+describe("extra volumes and volumesFrom", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const extra = {
+    volumes: [
+      { hostPath: "/host/cache", containerPath: "/cache" },
+      { hostPath: "/host/tools", containerPath: "/tools", readOnly: true },
+    ],
+    volumesFrom: ["sidecar", "other"],
+  };
+
+  test("bind mount passes extra mounts and --volumes-from to the build container", () => {
+    const spy = mockSpawn();
+    new DockerBundler({
+      image: "alpine",
+      command: ["build"],
+      user: "1:1",
+      ...extra,
+    }).bundle({ source: src, outputDir: out });
+
+    const args = invocations(spy)[0];
+    const mounts = args.flatMap((a, i) =>
+      args[i - 1] === "--mount" ? [a] : [],
+    );
+    expect(mounts).toEqual([
+      `type=bind,source=${path.resolve(src)},target=/asset-input,readonly`,
+      `type=bind,source=${path.resolve(out)},target=/asset-output`,
+      `type=bind,source=${path.resolve("/host/cache")},target=/cache`,
+      `type=bind,source=${path.resolve("/host/tools")},target=/tools,readonly`,
+    ]);
+    const from = args.flatMap((a, i) =>
+      args[i - 1] === "--volumes-from" ? [a] : [],
+    );
+    expect(from).toEqual(["sidecar", "other"]);
+    expect(args.indexOf("--volumes-from")).toBeLessThan(args.indexOf("alpine"));
+  });
+
+  test("volume copy applies them to the build container only, not the helper", () => {
+    const spy = mockSpawn();
+    new DockerBundler({
+      image: "alpine",
+      command: ["build"],
+      user: "1:1",
+      bundlingFileAccess: BundlingFileAccess.VOLUME_COPY,
+      ...extra,
+    }).bundle({ source: src, outputDir: out });
+
+    const runs = invocations(spy).filter((c) => c[0] === "run");
+    const helper = runs.find((c) => c.includes("--name"))!;
+    const build = runs.find((c) => !c.includes("--name"))!;
+    expect(helper.join(" ")).not.toContain("--volumes-from");
+    expect(helper.join(" ")).not.toContain("/host/cache");
+    const buildMounts = build.filter((_, i) => build[i - 1] === "--mount");
+    expect(buildMounts).toHaveLength(4);
+    expect(buildMounts).toEqual(
+      expect.arrayContaining([
+        `type=bind,source=${path.resolve("/host/cache")},target=/cache`,
+        `type=bind,source=${path.resolve("/host/tools")},target=/tools,readonly`,
+      ]),
+    );
+    expect(build.filter((_, i) => build[i - 1] === "--volumes-from")).toEqual([
+      "sidecar",
+      "other",
+    ]);
+  });
+
+  test.each([
+    "/asset-input",
+    "/asset-output",
+    "/asset-input/",
+    "/asset-output/../asset-output",
+    "//asset-input",
+  ])(
+    "rejects containerPath %s that would shadow a bundler mount",
+    (containerPath) => {
+      expect(
+        () =>
+          new DockerBundler({
+            image: "alpine",
+            command: ["b"],
+            volumes: [{ hostPath: "/h", containerPath }],
+          }),
+      ).toThrow(/reserved for the bundler/);
+    },
+  );
+
+  test("allows a path nested under a bundler mount", () => {
+    expect(
+      () =>
+        new DockerBundler({
+          image: "alpine",
+          command: ["b"],
+          volumes: [
+            { hostPath: "/h", containerPath: "/asset-input/node_modules" },
+          ],
+        }),
+    ).not.toThrow();
+  });
+
+  test.each(["", "-v"])("rejects volumesFrom entry %p", (entry) => {
+    expect(
+      () =>
+        new DockerBundler({
+          image: "alpine",
+          command: ["b"],
+          volumesFrom: [entry],
+        }),
+    ).toThrow(/volumesFrom/);
+  });
+
+  test("bundlerKey changes with volumes and volumesFrom, and is unchanged when unset", () => {
+    const base = { image: "alpine", command: ["b"] };
+    const key = (p: object) => new DockerBundler({ ...base, ...p }).bundlerKey;
+    const v = (hostPath: string, containerPath = "/c", readOnly?: boolean) => ({
+      volumes: [{ hostPath, containerPath, readOnly }],
+    });
+    const keys = [
+      key({}),
+      key(v("/a")),
+      key(v("/b")),
+      key(v("/a", "/d")),
+      key(v("/a", "/c", true)),
+      key({ volumesFrom: ["x"] }),
+      key({ volumesFrom: ["y"] }),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(key({ volumes: [], volumesFrom: [] })).toBe(key({}));
+    expect(key(v("/a"))).toBe(key(v("/a")));
+  });
+});

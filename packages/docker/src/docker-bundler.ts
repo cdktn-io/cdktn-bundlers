@@ -13,6 +13,7 @@ import {
 } from "cdktn";
 import { DockerImage } from "./bundling";
 import { assertImageReference, dockerExec } from "./docker";
+import type { DockerVolume } from "./docker";
 
 /**
  * Where the asset source is mounted inside the build container.
@@ -156,6 +157,42 @@ export interface DockerBundlerProps {
    * @default - the build image
    */
   readonly volumeCopyHelperImage?: string;
+
+  /**
+   * Additional host paths to bind-mount into the build container, alongside
+   * the fixed `/asset-input` and `/asset-output` mounts.
+   *
+   * Honoured under both `BIND_MOUNT` and `VOLUME_COPY`, on the build container
+   * only (not on the `VOLUME_COPY` helper containers). Under `VOLUME_COPY` the
+   * host paths must still be shareable with the docker daemon.
+   *
+   * A `containerPath` of `/asset-input` or `/asset-output` is rejected at
+   * construction time, so an extra volume can never shadow the source or the
+   * output.
+   *
+   * Part of `bundlerKey`: each entry's `hostPath` is used exactly as given
+   * (not resolved), like `environment` values, so prefer stable, relative or
+   * project-rooted paths if the key must match across machines. The contents
+   * behind a host path are not hashed.
+   *
+   * @default - no additional volumes
+   */
+  readonly volumes?: DockerVolume[];
+
+  /**
+   * Containers whose volumes are mounted into the build container
+   * (`--volumes-from`).
+   *
+   * Honoured under both `BIND_MOUNT` and `VOLUME_COPY`, on the build container
+   * only. The named containers must already exist when the build runs. Their
+   * volumes must not use `/asset-input` or `/asset-output`; docker rejects a
+   * duplicate mount point.
+   *
+   * Part of `bundlerKey`, by container name and in the order given.
+   *
+   * @default - no `--volumes-from`
+   */
+  readonly volumesFrom?: string[];
 }
 
 /**
@@ -192,6 +229,7 @@ export class DockerBundler implements IAssetBundler {
     if (props.volumeCopyHelperImage) {
       assertImageReference(props.volumeCopyHelperImage);
     }
+    assertExtraVolumes(props.volumes, props.volumesFrom);
 
     // Every segment is labelled so a value in one field can never serialise
     // to the same string as a value in another (e.g. an environment entry vs.
@@ -210,6 +248,21 @@ export class DockerBundler implements IAssetBundler {
       .add(`user=${props.user ?? ""}`);
     if (this.fileAccess === BundlingFileAccess.VOLUME_COPY) {
       key = key.add(`helper=${props.volumeCopyHelperImage ?? ""}`);
+    }
+    // Only added when set, so keys of existing bundlers stay unchanged.
+    if (props.volumes?.length) {
+      key = key.add(
+        `volumes=${JSON.stringify(
+          props.volumes.map((v) => [
+            v.hostPath,
+            v.containerPath,
+            v.readOnly ?? false,
+          ]),
+        )}`,
+      );
+    }
+    if (props.volumesFrom?.length) {
+      key = key.add(`volumesFrom=${JSON.stringify(props.volumesFrom)}`);
     }
     const environment = props.environment;
     if (environment) {
@@ -274,7 +327,9 @@ export class DockerBundler implements IAssetBundler {
           readOnly: true,
         },
         { hostPath: outputDir, containerPath: BUNDLING_OUTPUT_DIR },
+        ...(this.props.volumes ?? []),
       ],
+      volumesFrom: this.props.volumesFrom,
       network: this.props.network,
       platform: this.props.platform,
       securityOpt: this.props.securityOpt,
@@ -334,6 +389,8 @@ export class DockerBundler implements IAssetBundler {
           },
           { name: outputVolume, containerPath: BUNDLING_OUTPUT_DIR },
         ],
+        volumes: this.props.volumes,
+        volumesFrom: this.props.volumesFrom,
         network: this.props.network,
         platform: this.props.platform,
         securityOpt: this.props.securityOpt,
@@ -377,6 +434,34 @@ export class DockerBundler implements IAssetBundler {
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
     return `${uid}:${gid}`;
+  }
+}
+
+/**
+ * Rejects extra volumes that would shadow the fixed mounts or that docker
+ * would parse as something other than a container name.
+ */
+function assertExtraVolumes(
+  volumes: DockerVolume[] | undefined,
+  volumesFrom: string[] | undefined,
+): void {
+  for (const volume of volumes ?? []) {
+    const target = path.posix
+      .normalize(volume.containerPath)
+      .replace(/\/+$/, "");
+    if (target === BUNDLING_INPUT_DIR || target === BUNDLING_OUTPUT_DIR) {
+      throw new Error(
+        `Invalid volume containerPath "${volume.containerPath}": ` +
+          `${BUNDLING_INPUT_DIR} and ${BUNDLING_OUTPUT_DIR} are reserved for the bundler`,
+      );
+    }
+  }
+  for (const container of volumesFrom ?? []) {
+    if (!container || container.startsWith("-")) {
+      throw new Error(
+        `Invalid volumesFrom entry "${container}": must be a non-empty container name not starting with "-"`,
+      );
+    }
   }
 }
 
