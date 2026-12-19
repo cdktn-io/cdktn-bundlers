@@ -1040,6 +1040,31 @@ describe("extra volumes and volumesFrom", () => {
     },
   );
 
+  test("rejects an empty hostPath", () => {
+    expect(
+      () =>
+        new DockerBundler({
+          image: "alpine",
+          command: ["b"],
+          volumes: [{ hostPath: "", containerPath: "/x" }],
+        }),
+    ).toThrow(/hostPath/);
+  });
+
+  test.each(["", "asset-output", "/asset-output/.."])(
+    "rejects containerPath %p that is not a non-empty absolute path",
+    (containerPath) => {
+      expect(
+        () =>
+          new DockerBundler({
+            image: "alpine",
+            command: ["b"],
+            volumes: [{ hostPath: "/h", containerPath }],
+          }),
+      ).toThrow();
+    },
+  );
+
   test("allows a path nested under the input mount", () => {
     expect(
       () =>

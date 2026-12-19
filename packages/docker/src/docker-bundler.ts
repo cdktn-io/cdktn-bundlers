@@ -172,11 +172,12 @@ export interface DockerBundlerProps {
    * rather than taken as a named volume, and no SELinux relabelling (`:z`) is
    * applied.
    *
-   * A `containerPath` of `/asset-input` or `/asset-output`, or one under
-   * `/asset-output`, is rejected at construction time, so an extra volume can
-   * never shadow the source or hide files from the output. A path under
-   * `/asset-input` must already exist as a directory in the source, because
-   * the input is mounted read-only.
+   * `hostPath` must be non-empty, and `containerPath` must be a non-empty
+   * absolute path. A `containerPath` of `/asset-input` or `/asset-output`, or
+   * one under `/asset-output`, is rejected at construction time, so an extra
+   * volume can never shadow the source or hide files from the output. A path
+   * under `/asset-input` must already exist as a directory in the source,
+   * because the input is mounted read-only.
    *
    * Part of `bundlerKey`: each entry's `hostPath` is used exactly as given
    * (not resolved), like `environment` values, so prefer stable, relative or
@@ -194,7 +195,9 @@ export interface DockerBundlerProps {
    * Honoured under both `BIND_MOUNT` and `VOLUME_COPY`, on the build container
    * only. The named containers must already exist when the build runs. A
    * volume they hold at `/asset-input` or `/asset-output` is silently
-   * overridden by the bundler's own mount there.
+   * overridden by the bundler's own mount there. A volume they hold under
+   * `/asset-output` is not checked or overridden: files the build writes
+   * there do not reach the bundled output.
    *
    * Part of `bundlerKey`, by container name and in the order given.
    *
@@ -454,9 +457,26 @@ function assertExtraVolumes(
   volumesFrom: string[] | undefined,
 ): void {
   for (const volume of volumes ?? []) {
+    if (!volume.hostPath) {
+      throw new Error(
+        `Invalid volume hostPath "${volume.hostPath}": must be a non-empty path`,
+      );
+    }
+    if (!path.posix.isAbsolute(volume.containerPath)) {
+      throw new Error(
+        `Invalid volume containerPath "${volume.containerPath}": must be an absolute path`,
+      );
+    }
+    // Normalizing an absolute path can still collapse it to "/" (e.g. via
+    // "/asset-output/.."), so that case is rejected explicitly below.
     const target = path.posix
       .normalize(volume.containerPath)
       .replace(/\/+$/, "");
+    if (target === "") {
+      throw new Error(
+        `Invalid volume containerPath "${volume.containerPath}": must not resolve to "/"`,
+      );
+    }
     if (target === BUNDLING_INPUT_DIR || target === BUNDLING_OUTPUT_DIR) {
       throw new Error(
         `Invalid volume containerPath "${volume.containerPath}": ` +
