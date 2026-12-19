@@ -166,6 +166,12 @@ export interface DockerBundlerProps {
    * only (not on the `VOLUME_COPY` helper containers). Under `VOLUME_COPY` the
    * host paths must still be shareable with the docker daemon.
    *
+   * Each entry is passed as `--mount type=bind`, unlike the `-v` that
+   * aws-cdk uses: the host path must already exist (docker does not create
+   * it), a relative `hostPath` is resolved against the current directory
+   * rather than taken as a named volume, and no SELinux relabelling (`:z`) is
+   * applied.
+   *
    * A `containerPath` of `/asset-input` or `/asset-output`, or one under
    * `/asset-output`, is rejected at construction time, so an extra volume can
    * never shadow the source or hide files from the output. A path under
@@ -186,9 +192,9 @@ export interface DockerBundlerProps {
    * (`--volumes-from`).
    *
    * Honoured under both `BIND_MOUNT` and `VOLUME_COPY`, on the build container
-   * only. The named containers must already exist when the build runs. Their
-   * volumes must not use `/asset-input` or `/asset-output`; docker rejects a
-   * duplicate mount point.
+   * only. The named containers must already exist when the build runs. A
+   * volume they hold at `/asset-input` or `/asset-output` is silently
+   * overridden by the bundler's own mount there.
    *
    * Part of `bundlerKey`, by container name and in the order given.
    *

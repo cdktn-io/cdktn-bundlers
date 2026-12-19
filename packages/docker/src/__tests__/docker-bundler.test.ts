@@ -1064,6 +1064,31 @@ describe("extra volumes and volumesFrom", () => {
     ).toThrow(/volumesFrom/);
   });
 
+  test("bundlerKey of a bundler without volumes matches the released 0.2.0 key", () => {
+    // Pinned from 0.2.0: a change here re-bundles every existing asset.
+    expect(new DockerBundler({ image: "alpine", command: ["b"] }).bundlerKey).toBe(
+      "docker::a03062779c7511aa",
+    );
+    expect(
+      new DockerBundler({
+        image: "alpine",
+        command: ["b"],
+        bundlingFileAccess: BundlingFileAccess.VOLUME_COPY,
+        volumeCopyHelperImage: "busybox",
+        environment: { A: "1" },
+        user: "1:1",
+        workingDirectory: "/w",
+        entrypoint: ["sh"],
+        network: "host",
+        platform: "linux/amd64",
+        securityOpt: "no-new-privileges",
+        outputFileName: "x.zip",
+        volumes: [],
+        volumesFrom: [],
+      }).bundlerKey,
+    ).toBe("docker::b5d2adebcf38d320");
+  });
+
   test("bundlerKey changes with volumes and volumesFrom, and is unchanged when unset", () => {
     const base = { image: "alpine", command: ["b"] };
     const key = (p: object) => new DockerBundler({ ...base, ...p }).bundlerKey;
